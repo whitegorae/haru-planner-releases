@@ -637,6 +637,7 @@ function viewSettings() {
       <div class="m-set"><span>한 주의 시작</span>${seg('weekStart', [[0, '일요일'], [1, '월요일']])}</div>
       <div class="m-set"><span>공휴일 표시</span>${seg('showHolidays', [[true, '켜기'], [false, '끄기']])}</div>
     </div>
+    ${ANDROID_APP && HaruWidget ? widgetSetHTML() : ''}
     ${isAndroid && !ANDROID_APP ? `<div class="m-card m-pad m-install">
       <b>${icon('share')}안드로이드 앱(APK)으로 설치하기</b>
       <p>갤럭시는 앱 파일(APK)로 설치할 수도 있어요. 설치한 뒤에도 화면은 자동으로 최신이 돼요.</p>
@@ -1946,8 +1947,32 @@ const HaruWidget = (() => {
     if (typeof C.nativePromise === 'function') return C.nativePromise('HaruWidget', method, opts);
     return Promise.reject(new Error('no bridge'));
   };
-  return { update: (o) => call('update', o), takePending: () => call('takePending'), installApk: (o) => call('installApk', o) };
+  return {
+    update: (o) => call('update', o), takePending: () => call('takePending'), installApk: (o) => call('installApk', o),
+    syncPhotos: (o) => call('syncPhotos', o), savePhotos: (o) => call('savePhotos', o), // APK 1.8.1~
+  };
 })();
+// 달력 위젯 배경 불투명도: 이 기기에만 저장해요 (PC 위젯 투명도와 따로)
+const WIDGET_OP_KEY = 'haru-widget-op';
+function widgetOp() {
+  let v = NaN;
+  try { v = Number(localStorage.getItem(WIDGET_OP_KEY) ?? ''); } catch (_) { /* 무시 */ }
+  return Number.isFinite(v) && v >= 20 && v <= 100 ? v : 60;
+}
+function widgetSetHTML() {
+  const v = widgetOp();
+  return `<div class="m-card m-pad">
+      <div class="m-set"><span>달력 위젯 불투명도</span><div class="m-range"><input type="range" min="20" max="100" step="5" value="${v}" data-wop aria-label="달력 위젯 불투명도"><b id="wopVal">${v}%</b></div></div>
+    </div>`;
+}
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el || !el.matches || !el.matches('input[data-wop]')) return;
+  try { localStorage.setItem(WIDGET_OP_KEY, String(Number(el.value))); } catch (_) { /* 무시 */ }
+  const b = $('#wopVal');
+  if (b) b.textContent = `${el.value}%`;
+  syncWidget(); // 0.5초 뒤 위젯에 반영
+});
 let widgetLast = '';
 let widgetT = 0;
 function widgetPayload() {
@@ -1961,6 +1986,20 @@ function widgetPayload() {
     .slice(0, 150)
     .map((x) => ({ id: x.id, title: x.title, date: x.dueDate, end: taskEnd(x), hm: x.dueTime || '', time: x.dueTime ? timeLabel(x.dueTime) : '', done: !!x.done, prio: x.priority || 0, color: hex(taskColor(x)) }));
   return { signedIn: true, items, cal: widgetCal(t, hex), theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
+}
+// 사진 일기: 지난달 ~ 석 달 뒤 날짜마다 첫 사진 id (사진 파일은 widgetPhotoSync 가 따로 넘겨요)
+function widgetPhotoMap(t) {
+  const [y, m] = t.split('-').map(Number);
+  const ym = (k) => { const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
+  const from = ym(-2);
+  const to = ym(4);
+  const ph = {};
+  const firstAt = {};
+  for (const p of state.data.photos || []) {
+    if (!p || !p.id || !p.thumb || !p.date || p.date < from || p.date >= to) continue;
+    if (!(p.date in firstAt) || (p.createdAt || 0) < firstAt[p.date]) { firstAt[p.date] = p.createdAt || 0; ph[p.date] = p.id; }
+  }
+  return ph;
 }
 // 달력 위젯 (APK 1.8.0~): 6달 전 ~ 12달 뒤 할 일 · 공휴일. 짧게 보내려고 [id, 제목, 시작, 끝, 완료, 색, 시각] 배열로 넘겨요
 function widgetCal(t, hex) {
@@ -1981,6 +2020,8 @@ function widgetCal(t, hex) {
   }
   return {
     ws: S().weekStart === 1 ? 1 : 0,
+    op: widgetOp() / 100,
+    ph: widgetPhotoMap(t),
     hol,
     t: picked.map((x) => [x.id, x.title, x.dueDate, taskEnd(x), x.done ? 1 : 0, hex(taskColor(x)), x.dueTime || '']),
   };
@@ -1994,8 +2035,38 @@ function syncWidget() {
     try { json = JSON.stringify(widgetPayload()); } catch (_) { return; }
     if (json === widgetLast) return;
     widgetLast = json;
-    HaruWidget.update({ json }).catch(() => { widgetLast = ''; });
+    HaruWidget.update({ json }).then(() => widgetPhotoSync(), () => { widgetLast = ''; });
   }, 500);
+}
+// 달력 위젯 사진: 위젯에 없는 사진만 잠깐 쓰는 주소로 넘겨서 받아 두게 해요 (예전 APK 는 그냥 넘어가요)
+let widgetPhKey = '';
+let widgetPhBusy = false;
+async function widgetPhotoSync() {
+  if (!HaruWidget || DEMO || !state.data || widgetPhBusy || typeof Photos === 'undefined') return;
+  const ph = widgetPhotoMap(todayStr());
+  const ids = [...new Set(Object.values(ph))];
+  const key = ids.sort().join(',');
+  if (key === widgetPhKey) return;
+  widgetPhBusy = true;
+  try {
+    const r = await HaruWidget.syncPhotos({ ids: JSON.stringify(ids) });
+    const missing = new Set(JSON.parse((r && r.missing) || '[]'));
+    const list = (state.data.photos || []).filter((p) => missing.has(p.id) && p.thumb);
+    let allOk = true;
+    for (let i = 0; i < list.length; i += 20) {
+      const part = list.slice(i, i + 20);
+      await Photos.fetchUrls(part.map((p) => p.thumb));
+      const items = part.map((p) => ({ id: p.id, url: Photos.cachedUrl(p.thumb) })).filter((x) => x.url);
+      if (!items.length) { allOk = false; continue; }
+      const s = await HaruWidget.savePhotos({ items: JSON.stringify(items) });
+      if (JSON.parse((s && s.ok) || '[]').length < part.length) allOk = false;
+    }
+    if (allOk) widgetPhKey = key; // 못 받은 게 있으면 다음에 다시 해 봐요
+  } catch (_) {
+    // 사진 기능이 없는 예전 APK 이거나 오프라인이에요
+  } finally {
+    widgetPhBusy = false;
+  }
 }
 function widgetSignedOut() { // 로그아웃하면 위젯에서도 할 일을 지워요
   if (!HaruWidget) return;

@@ -716,3 +716,7 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
   .m-day-x .ic { width: 20px; height: 20px; }
 }
 @keyframes dayIn { from { transform: translateX(calc(100% + 24px)); } }
+/* 설정 → 달력 위젯 불투명도 (안드로이드 앱) */
+.m-range { display: flex; align-items: center; gap: 10px; }
+.m-range input { width: min(46vw, 180px); accent-color: var(--accent); }
+.m-range b { min-width: 3em; text-align: right; font-weight: normal; color: var(--text-2); font-variant-numeric: tabular-nums; }
