@@ -1960,7 +1960,30 @@ function widgetPayload() {
     .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
     .slice(0, 150)
     .map((x) => ({ id: x.id, title: x.title, date: x.dueDate, end: taskEnd(x), hm: x.dueTime || '', time: x.dueTime ? timeLabel(x.dueTime) : '', done: !!x.done, prio: x.priority || 0, color: hex(taskColor(x)) }));
-  return { signedIn: true, items, theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
+  return { signedIn: true, items, cal: widgetCal(t, hex), theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
+}
+// 달력 위젯 (APK 1.8.0~): 6달 전 ~ 12달 뒤 할 일 · 공휴일. 짧게 보내려고 [id, 제목, 시작, 끝, 완료, 색, 시각] 배열로 넘겨요
+function widgetCal(t, hex) {
+  const [y, m] = t.split('-').map(Number);
+  const ym = (k) => { const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const from = `${ym(-6)}-01`;
+  const to = `${ym(13)}-01`;
+  const list = state.data.tasks
+    .filter((x) => x.dueDate && x.dueDate < to && taskEnd(x) >= from)
+    .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0));
+  // 너무 많으면 오늘에 가까운 것부터 남겨요
+  const picked = list.length > 2500 ? list.slice().sort((a, b) => Math.abs(diffDays(a.dueDate, t)) - Math.abs(diffDays(b.dueDate, t))).slice(0, 2500) : list;
+  const hol = {};
+  if (S().showHolidays) {
+    for (let yy = Number(from.slice(0, 4)); yy <= Number(to.slice(0, 4)); yy++) {
+      for (const [d, name] of holidaysOf(yy)) if (d >= from && d < to) hol[d] = name;
+    }
+  }
+  return {
+    ws: S().weekStart === 1 ? 1 : 0,
+    hol,
+    t: picked.map((x) => [x.id, x.title, x.dueDate, taskEnd(x), x.done ? 1 : 0, hex(taskColor(x)), x.dueTime || '']),
+  };
 }
 function syncWidget() {
   if (!HaruWidget || DEMO) return;
@@ -1987,8 +2010,16 @@ async function widgetInbox() {
   try { toggles = JSON.parse((r && r.toggles) || '{}'); } catch (_) { toggles = {}; }
   for (const [id, done] of Object.entries(toggles)) { const x = taskById(id); if (x && !!x.done !== !!done) toggleDone(id); }
   const a = (r && r.action) || '';
-  if (a) { state.tab = a === 'calendar' ? 'calendar' : 'today'; state.listView = null; render(); }
-  if (a === 'add') openTaskSheet('add', { date: todayStr() });
+  const day = /^day:(\d{4}-\d{2}-\d{2})$/.exec(a); // 달력 위젯에서 날짜를 눌렀어요
+  const mon = /^month:(\d{4}-\d{2})$/.exec(a); // 달력 위젯 제목(그 달)
+  if (a) {
+    state.tab = a === 'calendar' || a === 'caladd' || day || mon ? 'calendar' : 'today';
+    state.listView = null;
+    if (day) { state.calSel = day[1]; state.calMonth = day[1].slice(0, 7); state.calPanel = BIG_CAL.matches; calPanelIn = state.calPanel; }
+    else if (mon) { state.calMonth = mon[1]; state.calSel = todayStr().startsWith(mon[1]) ? todayStr() : `${mon[1]}-01`; state.calPanel = false; }
+    render();
+  }
+  if (a === 'add' || a === 'caladd') openTaskSheet('add', { date: todayStr() });
   else if (a.startsWith('open:') && taskById(a.slice(5))) openTaskSheet('edit', { id: a.slice(5) });
   widgetLast = '';
   syncWidget();
