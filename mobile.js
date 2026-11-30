@@ -1601,18 +1601,19 @@ function apkBanner() {
     return `<div class="m-apk"><span><b>하루플래너 안드로이드 앱</b><small>지금은 웹(브라우저)으로 열려 있어요. 삼성 캘린더 연동 · 홈 화면 위젯은 앱에서만 돼요</small></span><a class="m-apk-get" href="HaruPlanner.apk" download>앱 받기</a><button class="m-apk-x" data-a="apk-hint-close" aria-label="닫기">${icon('x')}</button></div>`;
   }
   if (!ANDROID_APP || !apkInfo || !apkNewer()) return '';
-  return `<button class="m-apk" data-a="apk-update"><span><b>새 안드로이드 앱 ${esc(apkInfo.version)}</b><small>지금 ${esc(ANDROID_APP.slice(1).join('.'))} · 설치하면 아래 버튼 줄 색, 삼성 캘린더 실시간 연동이 좋아져요</small></span><i>설치</i></button>`;
+  return `<button class="m-apk" data-a="apk-update"><span><b>새 안드로이드 앱 ${esc(apkInfo.version)}</b><small>지금 ${esc(ANDROID_APP.slice(1).join('.'))} · 눌러서 받은 파일을 열면 설치돼요</small></span><i>설치</i></button>`;
 }
 const apkNewer = () => !!(apkInfo && ANDROID_APP && apkInfo.versionCode > Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]));
-// 새 APK: 1.2.0 부터는 앱 안에서 받아서 안드로이드 설치 화면을 바로 띄워요 (예전 앱은 브라우저로 받아요)
+// 새 APK: 1.2.0 ~ 1.8.1 은 앱 안에서 받아 설치 화면을 띄우고, 1.8.2 부터는 브라우저로 받아요 (설치 권한을 빼서)
 async function installApk() {
   if (!apkInfo) return;
   const url = new URL(apkInfo.apk, location.href).href;
   if (HaruWidget && HaruWidget.installApk) {
-    toast('새 앱을 받는 중이에요…', { timeout: 6000 });
     try {
       const r = await HaruWidget.installApk({ url });
-      if (r && r.needPermission) toast('"이 출처의 앱 설치 허용"을 켜고 돌아와서 다시 눌러 주세요', { timeout: 8000, action: '다시', onAction: installApk });
+      if (r && r.opened) toast('브라우저에서 받은 HaruPlanner.apk 를 눌러 설치해 주세요', { timeout: 8000 });
+      else if (r && r.needPermission) toast('"이 출처의 앱 설치 허용"을 켜고 돌아와서 다시 눌러 주세요', { timeout: 8000, action: '다시', onAction: installApk });
+      else toast('새 앱을 받는 중이에요…', { timeout: 6000 });
       return;
     } catch (_) { /* 예전 앱이면 아래처럼 받아요 */ }
   }
