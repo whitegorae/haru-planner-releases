@@ -1954,23 +1954,28 @@ const HaruWidget = (() => {
   };
 })();
 // 달력 위젯 배경 불투명도: 이 기기에만 저장해요 (PC 위젯 투명도와 따로)
-const WIDGET_OP_KEY = 'haru-widget-op';
-function widgetOp() {
+// 포스트잇 위젯 배경 불투명도도 따로 (1.25.8~, APK 1.8.4~)
+const WIDGET_OP = { cal: { key: 'haru-widget-op', def: 60, label: '달력 위젯 불투명도' }, note: { key: 'haru-widget-note-op', def: 100, label: '포스트잇 위젯 불투명도' } };
+function widgetOp(kind = 'cal') {
+  const o = WIDGET_OP[kind];
   let v = NaN;
-  try { v = Number(localStorage.getItem(WIDGET_OP_KEY) ?? ''); } catch (_) { /* 무시 */ }
-  return Number.isFinite(v) && v >= 20 && v <= 100 ? v : 60;
+  try { v = Number(localStorage.getItem(o.key) ?? ''); } catch (_) { /* 무시 */ }
+  return Number.isFinite(v) && v >= 20 && v <= 100 ? v : o.def;
 }
 function widgetSetHTML() {
-  const v = widgetOp();
-  return `<div class="m-card m-pad">
-      <div class="m-set"><span>달력 위젯 불투명도</span><div class="m-range"><input type="range" min="20" max="100" step="5" value="${v}" data-wop aria-label="달력 위젯 불투명도"><b id="wopVal">${v}%</b></div></div>
-    </div>`;
+  const row = (kind) => {
+    const v = widgetOp(kind);
+    const { label } = WIDGET_OP[kind];
+    return `<div class="m-set"><span>${label}</span><div class="m-range"><input type="range" min="20" max="100" step="5" value="${v}" data-wop="${kind}" aria-label="${label}"><b data-wop-val="${kind}">${v}%</b></div></div>`;
+  };
+  return `<div class="m-card m-pad">${row('cal')}${row('note')}</div>`;
 }
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (!el || !el.matches || !el.matches('input[data-wop]')) return;
-  try { localStorage.setItem(WIDGET_OP_KEY, String(Number(el.value))); } catch (_) { /* 무시 */ }
-  const b = $('#wopVal');
+  const kind = WIDGET_OP[el.dataset.wop] ? el.dataset.wop : 'cal';
+  try { localStorage.setItem(WIDGET_OP[kind].key, String(Number(el.value))); } catch (_) { /* 무시 */ }
+  const b = $(`[data-wop-val="${kind}"]`);
   if (b) b.textContent = `${el.value}%`;
   syncWidget(); // 0.5초 뒤 위젯에 반영
 });
@@ -1986,7 +1991,7 @@ function widgetPayload() {
     .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
     .slice(0, 150)
     .map((x) => ({ id: x.id, title: x.title, date: x.dueDate, end: taskEnd(x), hm: x.dueTime || '', time: x.dueTime ? timeLabel(x.dueTime) : '', done: !!x.done, prio: x.priority || 0, color: hex(taskColor(x)) }));
-  return { signedIn: true, items, cal: widgetCal(t, hex), notes: widgetNotes(), theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
+  return { signedIn: true, items, cal: widgetCal(t, hex), notes: widgetNotes(), noteOp: widgetOp('note') / 100, theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
 }
 // 포스트잇 위젯 (APK 1.8.3~): 최근에 고친 것부터 100장, 한 장에 글자 800자 · 60줄까지 (위젯에는 그만큼도 다 안 들어가요)
 function widgetNotes() {

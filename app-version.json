@@ -1,8 +1,8 @@
 {
   "android": {
-    "version": "1.8.3",
-    "versionCode": 10803,
+    "version": "1.8.4",
+    "versionCode": 10804,
     "apk": "HaruPlanner.apk",
-    "builtAt": "2026-12-02T13:07:46.767Z"
+    "builtAt": "2026-12-02T13:27:09.514Z"
   }
 }
