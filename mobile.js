@@ -1986,7 +1986,28 @@ function widgetPayload() {
     .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
     .slice(0, 150)
     .map((x) => ({ id: x.id, title: x.title, date: x.dueDate, end: taskEnd(x), hm: x.dueTime || '', time: x.dueTime ? timeLabel(x.dueTime) : '', done: !!x.done, prio: x.priority || 0, color: hex(taskColor(x)) }));
-  return { signedIn: true, items, cal: widgetCal(t, hex), theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
+  return { signedIn: true, items, cal: widgetCal(t, hex), notes: widgetNotes(), theme: { panel: v.panel, text: v.text, sub: v['text-2'], faint: v['text-3'], accent: v.accent } };
+}
+// 포스트잇 위젯 (APK 1.8.3~): 최근에 고친 것부터 100장, 한 장에 글자 800자 · 60줄까지 (위젯에는 그만큼도 다 안 들어가요)
+function widgetNotes() {
+  if (typeof NoteDoc === 'undefined') return [];
+  const at = (n) => n.updatedAt || n.createdAt || 0;
+  return (state.data.notes || []).filter((n) => n && n.id).sort((a, b) => at(b) - at(a)).slice(0, 100).map((n) => {
+    let left = 800;
+    const d = [];
+    for (const b of NoteDoc.docOf(n)) {
+      if (d.length >= 60 || left <= 0) break;
+      const r = [];
+      for (const x of b.r) {
+        if (left <= 0) break;
+        const s = x.x.slice(0, left);
+        left -= s.length;
+        r.push({ ...x, x: s });
+      }
+      d.push(b.c ? { t: b.t, c: 1, r } : { t: b.t, r });
+    }
+    return { id: n.id, c: /^#[0-9a-f]{6}$/i.test(n.color || '') ? n.color : '#fff3a3', v: n.tone === 'vivid' ? 1 : 0, op: Number(n.opacity) || 100, fs: Number(n.fontSize) || 17, d };
+  });
 }
 // 사진 일기: 지난달 ~ 석 달 뒤 날짜마다 첫 사진 id (사진 파일은 widgetPhotoSync 가 따로 넘겨요)
 function widgetPhotoMap(t) {
@@ -2084,8 +2105,10 @@ async function widgetInbox() {
   const a = (r && r.action) || '';
   const day = /^day:(\d{4}-\d{2}-\d{2})$/.exec(a); // 달력 위젯에서 날짜를 눌렀어요
   const mon = /^month:(\d{4}-\d{2})$/.exec(a); // 달력 위젯 제목(그 달)
+  const note = /^note:(.+)$/.exec(a); // 포스트잇 위젯
   if (a) {
-    state.tab = a === 'calendar' || a === 'caladd' || day || mon ? 'calendar' : 'today';
+    if (note) while (topSheet()) closeSheet(); // 열려 있던 시트(다른 포스트잇 등)는 저장하고 닫아요
+    state.tab = note || a === 'notes' ? 'notes' : a === 'calendar' || a === 'caladd' || day || mon ? 'calendar' : 'today';
     state.listView = null;
     if (day) { state.calSel = day[1]; state.calMonth = day[1].slice(0, 7); state.calPanel = BIG_CAL.matches; calPanelIn = state.calPanel; }
     else if (mon) { state.calMonth = mon[1]; state.calSel = todayStr().startsWith(mon[1]) ? todayStr() : `${mon[1]}-01`; state.calPanel = false; }
@@ -2093,6 +2116,7 @@ async function widgetInbox() {
   }
   if (a === 'add' || a === 'caladd') openTaskSheet('add', { date: todayStr() });
   else if (a.startsWith('open:') && taskById(a.slice(5))) openTaskSheet('edit', { id: a.slice(5) });
+  else if (note) MNotes.open(note[1]); // 지워진 포스트잇이면 목록만 보여요
   widgetLast = '';
   syncWidget();
 }

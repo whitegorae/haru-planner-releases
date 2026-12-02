@@ -129,6 +129,7 @@ const MNotes = (() => {
     clearTimeout(saveT);
     saveT = 0;
     if (ed && !ed.fresh) save();
+    syncWidget(); // 홈 화면 포스트잇 위젯도 적는 대로 바꿔요
   }
   // 시트를 닫을 때: 적은 걸 바로 올려요. 여기서 만들었는데 글자를 다 지웠으면 빈 포스트잇은 남기지 않아요
   function finish() {
@@ -254,5 +255,5 @@ const MNotes = (() => {
   window.addEventListener('pagehide', () => { if (saveT) flush(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveT) flush(); });
 
-  return { view, add: () => open(null), remote };
+  return { view, add: () => open(null), open: (id) => open(id), remote };
 })();
