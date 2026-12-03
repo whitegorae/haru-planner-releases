@@ -335,7 +335,7 @@
     const r = document.createRange();
     r.setStart(blk, 0);
     try { r.setEnd(node, off); } catch (_) { return at(b, 0); }
-    return at(b, r.toString().length);
+    return at(b, r.toString().replace(/​/g, '').length); // 커서 자리 표시(ZW)는 글자로 안 세요
   }
   function domPos(root, p) {
     const blocks = blockNodes(root);
@@ -346,8 +346,13 @@
     let left = p.o;
     let last = null;
     for (let t = tw.nextNode(); t; t = tw.nextNode()) {
-      const n = t.nodeValue.length;
-      if (left <= n) return [t, left]; // 경계에선 앞 조각 끝에 (앞 글자 서식을 이어서 쳐요)
+      const v = t.nodeValue;
+      const n = v.replace(/​/g, '').length;
+      if (left <= n) { // 경계에선 앞 조각 끝에 (앞 글자 서식을 이어서 쳐요)
+        let raw = 0;
+        for (let seen = 0; raw < v.length && (seen < left || v[raw] === '​'); raw++) if (v[raw] !== '​') seen++;
+        return [t, raw];
+      }
       left -= n;
       last = t;
     }
@@ -467,10 +472,30 @@
         if (val && !(key === 'z' && val === 1)) m[key] = val; else delete m[key];
         E.pending = { pos: sel.s, marks: m };
         if (!focused()) { root.focus(); setSel(sel); }
+        caretSpan(m);
         bar.update();
         return;
       }
       apply(mark(E.doc, sel.s, sel.e, key, val), sel);
+    }
+    // 커서 자리에 골라 둔 서식의 빈 칸(보이지 않는 글자 하나)을 넣고 그 안에 커서를 둬요.
+    // 한글처럼 조합해서 치는 동안에도 처음부터 그 색 · 굵기로 보여요 (1.25.9, 전에는 다 칠 때까지 기본 색)
+    // 보이지 않는 글자는 모양(doc)으로 읽을 때 빠져요 (cleanRun)
+    function caretSpan(m) {
+      const s = window.getSelection();
+      if (!s || !s.rangeCount) return;
+      const rg = s.getRangeAt(0);
+      if (!rg.collapsed || !root.contains(rg.startContainer)) return;
+      const tn = rg.startContainer;
+      const old = tn.nodeType === 3 && tn.parentNode && tn.parentNode.dataset && tn.parentNode.dataset.caret ? tn.parentNode : null;
+      if (old && !old.textContent.replace(/​/g, '')) { rg.setStartBefore(old); rg.collapse(true); old.remove(); }
+      const tmp = document.createElement('div');
+      tmp.innerHTML = runHTML({ ...m, x: '​' }, true);
+      const span = tmp.firstChild;
+      span.dataset.caret = '1';
+      rg.insertNode(span);
+      const t = span.firstChild;
+      try { s.setBaseAndExtent(t, 1, t, 1); } catch (_) { /* 무시 */ }
     }
     function toggleMark(k) {
       const sel = curSel();
@@ -659,7 +684,8 @@
       return blockNodes(root).indexOf(blk);
     };
     on(root, 'mousedown', (e) => {
-      E.pending = null;
+      // 같은 자리를 다시 누른 거면 골라 둔 서식을 그대로 둬요 (폰에서 색 고른 뒤 칸을 누르고 치는 경우) — 다음 selectionchange 에서 판단
+      if (E.pending) E.pending.tap = true;
       const bi = boxHit(e);
       if (bi < 0) return;
       e.preventDefault();
@@ -709,6 +735,11 @@
         if (E.dead) return;
         const sel = domSel();
         if (sel) {
+          if (E.pending && E.pending.tap) { // 눌러서 커서를 옮겼으면 버리고, 같은 자리면 남겨요
+            E.pending.tap = false;
+            if (!sel.collapsed || cmp(E.pending.pos, sel.s)) E.pending = null;
+            else if (!root.querySelector('[data-caret]')) caretSpan(E.pending.marks); // 누르면서 빈 칸 밖으로 나왔으면 다시
+          }
           if (E.pending && cmp(E.pending.pos, sel.s) && !E.composing) {
             // 커서가 옮겨졌으면 골라 둔 서식은 버려요 (치는 중엔 afterInput 이 처리)
             if (!(sel.collapsed && sel.s.b === E.pending.pos.b && sel.s.o > E.pending.pos.o)) E.pending = null;
