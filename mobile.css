@@ -454,6 +454,16 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 .m-ts-foot { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .m-send { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
 .m-send .ic { stroke-width: 2.6; }
+/* 메모 아래 체크리스트 */
+.m-qc { display: flex; flex-direction: column; padding: 0 0 10px; }
+.m-qc-item { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 2px 0 3px; }
+.m-qc-text { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-family: var(--font-sub); font-size: 16px; color: var(--text); padding: 6px 0; }
+.m-qc-text::placeholder { color: var(--text-3); }
+.m-qc-item.done .m-qc-text { color: var(--text-3); text-decoration: line-through; }
+.m-qc-del { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); border-radius: 50%; }
+.m-qc-del .ic { width: 15px; height: 15px; }
+.m-qc-plus { width: 20px; height: 20px; flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); }
+.m-qc-plus .ic { width: 17px; height: 17px; }
 .m-subs { display: flex; flex-direction: column; gap: 4px; padding: 0 0 10px; }
 .m-sub { display: flex; align-items: center; gap: 10px; padding: 6px 2px; text-align: left; font-size: 15px; }
 .m-sub.on { color: var(--text-3); text-decoration: line-through; }
