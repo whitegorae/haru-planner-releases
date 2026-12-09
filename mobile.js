@@ -512,7 +512,7 @@ function fitCal() {
   });
 }
 let calPanelIn = false; // 방금 열었을 때만 밀려 나오는 움직임
-BIG_CAL.addEventListener('change', () => { if (state.data && state.tab === 'calendar') render(); });
+BIG_CAL.addEventListener('change', () => { if (state.data && (state.tab === 'calendar' || state.tab === 'dday')) render(); });
 addEventListener('resize', () => { if (state.data && state.tab === 'calendar') fitCal(); });
 function viewCalendar() {
   const [y, m] = state.calMonth.split('-').map(Number);
@@ -609,11 +609,18 @@ function viewDday() {
   const items = state.data.ddays.map((x) => ({ x, ...ddayInfo(x.date, x.style) }))
     .sort((a, b) => (a.diff < 0) - (b.diff < 0) || (a.diff >= 0 ? a.diff - b.diff : b.diff - a.diff));
   const d = (s) => { const x = parseYmd(s); return `${x.getFullYear()}년 ${x.getMonth() + 1}월 ${x.getDate()}일 (${WEEKDAYS[x.getDay()]})`; };
-  return `${head('디데이', '기다리는 날까지 며칠 남았는지')}
-    <div class="m-ddays">${items.map(({ x, label, sub, diff }) => `
-      <button class="m-dd ${diff < 0 ? 'past' : ''} ${diff === 0 ? 'is-today' : ''}" style="--c:${esc(ddColor(x))}" data-a="dd-open" data-id="${x.id}">
+  const list = `<div class="m-ddays">${items.map(({ x, label, sub, diff }) => { const done = ddayDone(x); return `
+      <div class="m-dd ${diff < 0 ? 'past' : ''} ${diff === 0 ? 'is-today' : ''} ${done ? 'done' : ''}" style="--c:${esc(ddColor(x))}" data-a="dd-open" data-id="${x.id}" role="button" tabindex="0">
+        <button class="m-dd-check ${done ? 'on' : ''}" data-a="dd-done" data-id="${x.id}" aria-label="${done ? '체크 풀기' : '완료'}">${icon('check')}</button>
         <span class="m-dd-l">${label}</span><span class="m-dd-t">${esc(x.title)}</span><span class="m-dd-s">${d(x.date)} · ${sub}</span>
-      </button>`).join('') || empty('dday', '아직 디데이가 없어요', '+ 를 눌러 기다리는 날을 추가해 보세요')}</div>
+      </div>`; }).join('') || empty('dday', '아직 디데이가 없어요', '+ 를 눌러 기다리는 날을 추가해 보세요')}</div>`;
+  // 가로로 놓은 태블릿: 디데이 양옆에 포스트잇 (만든 순서대로 왼쪽 · 오른쪽 번갈아, 누르면 열려요)
+  if (!BIG_CAL.matches) return `${head('디데이', '기다리는 날까지 며칠 남았는지')}${list}<div class="m-bottom-space"></div>`;
+  const notes = MNotes.list().slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const side = (arr) => `<aside class="m-dd-notes">${arr.map((n) => MNotes.cardHTML(n, { noWhen: true, cls: 'm-dd-note' })).join('')}
+    <button class="m-dd-note-add" data-a="dd-note-new">${icon('plus')}<span>포스트잇</span></button></aside>`;
+  return `${head('디데이', '기다리는 날까지 며칠 남았는지')}
+    <div class="m-dd-wrap">${side(notes.filter((_, i) => i % 2 === 0))}${list}${side(notes.filter((_, i) => i % 2 === 1))}</div>
     <div class="m-bottom-space"></div>`;
 }
 
@@ -1158,6 +1165,13 @@ document.addEventListener('click', (e) => {
     }
     // 디데이
     case 'dd-open': openDdaySheet(state.data.ddays.find((x) => x.id === id)); break;
+    case 'dd-done': { // 디데이 완료 체크 (D-DAY 가 되면 저절로 체크돼요)
+      if (!canEdit()) break;
+      const x = state.data.ddays.find((y) => y.id === id);
+      if (x) { ddayToggleDone(x); commit(); }
+      break;
+    }
+    case 'dd-note-new': MNotes.add(); break;
     case 'dd-color': ddDraft.color = el.dataset.v || null; refreshDdSheet(); break;
     case 'dd-style': ddDraft.style = el.dataset.v; ddDraft.date = $('#ddDate').value || ddDraft.date; refreshDdSheet(); break;
     case 'dd-cancel': closeSheet(); break;

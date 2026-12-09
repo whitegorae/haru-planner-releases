@@ -34,14 +34,16 @@ const MNotes = (() => {
   const stamp = (n) => n.updatedAt || n.createdAt || 0;
   const blank = (n) => !NoteDoc.docOf(n).some((b) => b.r.some((r) => r.x.trim())); // 글자가 하나도 없어요 (빈 체크박스만 있어도)
 
+  // 카드 한 장 (포스트잇 탭 · 가로 태블릿 디데이 화면 양옆에서 같이 써요). 누르면 열려요
+  const cardHTML = (n, opt = {}) => `
+        <button class="mn-card${n.tone === 'vivid' ? ' vivid' : ''}${opt.cls ? ` ${opt.cls}` : ''}" style="--nc:${esc(n.color || PASTEL[0])}" data-mn="open" data-id="${esc(n.id)}">
+          <span class="mn-text nd-view">${blank(n) ? '<i>빈 포스트잇</i>' : NoteDoc.html(NoteDoc.docOf(n))}</span>
+          ${opt.noWhen ? '' : `<span class="mn-when">${esc(when(stamp(n)))}</span>`}
+        </button>`;
   function view() {
     const list = notes().slice().sort((a, b) => stamp(b) - stamp(a));
     return `${head('포스트잇')}
-      ${list.length ? `<div class="mn-grid">${list.map((n) => `
-        <button class="mn-card${n.tone === 'vivid' ? ' vivid' : ''}" style="--nc:${esc(n.color || PASTEL[0])}" data-mn="open" data-id="${esc(n.id)}">
-          <span class="mn-text nd-view">${blank(n) ? '<i>빈 포스트잇</i>' : NoteDoc.html(NoteDoc.docOf(n))}</span>
-          <span class="mn-when">${esc(when(stamp(n)))}</span>
-        </button>`).join('')}</div>` : empty('sticky', '아직 포스트잇이 없어요', '+ 를 눌러 메모를 적어 보세요')}
+      ${list.length ? `<div class="mn-grid">${list.map((n) => cardHTML(n)).join('')}</div>` : empty('sticky', '아직 포스트잇이 없어요', '+ 를 눌러 메모를 적어 보세요')}
       <div class="m-bottom-space"></div>`;
   }
 
@@ -255,5 +257,5 @@ const MNotes = (() => {
   window.addEventListener('pagehide', () => { if (saveT) flush(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveT) flush(); });
 
-  return { view, add: () => open(null), open: (id) => open(id), remote };
+  return { view, add: () => open(null), open: (id) => open(id), remote, cardHTML, list: notes };
 })();

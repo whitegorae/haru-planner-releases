@@ -168,6 +168,19 @@ function ddayInfo(date, style) {
     sub: diff > 0 ? `${diff}일 남았어요` : diff === 0 ? '바로 오늘이에요! (1일째)' : plus ? `${n(past)}일 지났어요 · ${n(nth)}일째` : `${n(nth)}일째예요`,
   };
 }
+// 디데이 완료 체크: 직접 누른 값(done true/false)이 먼저, 안 건드렸으면 D-DAY 가 되는 날부터 저절로 체크돼요
+// (위젯에는 체크를 안 보여줘요)
+function ddayDone(x) {
+  if (x && (x.done === true || x.done === false)) return x.done;
+  return !!(x && x.date) && diffDays(x.date, todayStr()) <= 0;
+}
+// 체크를 뒤집어요. 저절로 될 값과 같아지면 done 을 지워서 다시 "저절로"로 돌아가요. 바뀐 뒤 값을 돌려줘요
+function ddayToggleDone(x) {
+  const want = !ddayDone(x);
+  const auto = !!x.date && diffDays(x.date, todayStr()) <= 0;
+  if (want === auto) delete x.done; else x.done = want;
+  return want;
+}
 const DDAY_STYLES = [{ v: 'plus', label: 'D+숫자', hint: '지난 날 수 (다음 날 = D+1)' }, { v: 'nth', label: 'N일째', hint: '시작한 날 = 1일 (기념일 세기)' }];
 
 // 디데이 색: 디데이마다 따로 고른 색 → (설정이 '직접 고르기'면) 디데이 기본 색 → 메인 색

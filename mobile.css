@@ -311,6 +311,24 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 .m-dd-t { font-size: 17px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-dd-s { font-family: var(--font-sub); font-size: 13px; color: var(--text-3); }
 .m-ddays .m-empty { grid-column: 1 / -1; }
+/* 완료 체크 (오른쪽 위 동그라미, D-DAY 가 되면 저절로 체크) */
+.m-dd { position: relative; cursor: pointer; }
+.m-dd-check {
+  position: absolute; top: 12px; right: 12px; width: calc(24 * var(--u)); height: calc(24 * var(--u)); border-radius: 50%; display: grid; place-items: center;
+  color: transparent; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--c) 70%, var(--text-3));
+}
+.m-dd-check::after { content: ""; position: absolute; inset: -10px; } /* 손가락으로 누르기 쉽게 */
+.m-dd-check .ic { width: 14px; height: 14px; stroke-width: 3; }
+.m-dd-check.on { background: var(--c); color: #fff; box-shadow: none; }
+.m-dd .m-dd-l { padding-right: calc(28 * var(--u)); }
+.m-dd.done .m-dd-l, .m-dd.done .m-dd-t { opacity: .55; }
+.m-dd.done .m-dd-t { text-decoration: line-through; }
+/* 가로 태블릿: 디데이 양옆에 포스트잇 */
+.m-dd-wrap { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 2.2fr) minmax(150px, 1fr); gap: calc(14 * var(--u)); align-items: start; }
+.m-dd-notes { display: flex; flex-direction: column; gap: calc(12 * var(--u)); }
+.m-dd-note { min-height: calc(96 * var(--u)); }
+.m-dd-note-add { display: flex; align-items: center; justify-content: center; gap: 6px; height: 46px; border-radius: 18px; border: 2px dashed var(--border); color: var(--text-3); font-family: var(--font-sub); font-size: 15px; }
+.m-dd-note-add .ic { width: 17px; height: 17px; }
 
 /* ===================== 포스트잇 (PC 포스트잇과 같은 색 · 같은 데이터) ===================== */
 /* 색: 밝은 테마는 포스트잇 색 그대로, 어두운 테마는 색을 살짝 물들인 어두운 카드, "선명"은 늘 진한 색 그대로 (PC widget.css 와 같아요) */
