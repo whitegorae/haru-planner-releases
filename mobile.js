@@ -2199,7 +2199,9 @@ function widgetSetHTML() {
 // ---- 잠금화면 달력 (APK 1.9.0~): 배경 사진 위에 달력을 선으로 그려서 잠금화면 배경으로 넣어요 ----
 // APK 1.10.0~: 사진을 따로 고르지 않고 지금 쓰는 배경화면을 그대로 바탕으로 써요 (배경화면을 바꾸면 알아서 따라가요)
 const LOCK_HEARTS = ['#ffb3c6', '#ffc4d9', '#ffc9a8', '#ffe29a', '#c8ecb1', '#b5e6e0', '#b9d7ff', '#cdbdff', '#f3b8ec', '#e3d5ca'];
-const LOCK_DEF = { on: false, op: 0.9, size: 62, pos: 100, heart: LOCK_HEARTS[0], photo: true, ink: 0 };
+// size: 예전 앱(~1.11.0) 크기 = 화면 높이의 40 ~ 85%. area: 새 앱(1.11.1~) 크기 = 시계 아래 빈자리의 50 ~ 100%
+const LOCK_DEF = { on: false, op: 0.9, size: 62, area: 100, pos: 100, heart: LOCK_HEARTS[0], photo: true, ink: 0 };
+const LOCK2_APK = !!ANDROID_APP && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 11101;
 let lockCfg = { ...LOCK_DEF };
 let lockHasBg = false;
 let lockAuto = false; // 지금 배경화면을 읽는 앱인지
@@ -2217,11 +2219,11 @@ function lockSheetHTML() {
   const posTxt = (v) => (v <= 15 ? '위' : v >= 85 ? '아래' : '가운데');
   return `<div class="m-ddsheet m-lock">
     <h3>잠금화면 달력</h3>
-    <div class="m-lock-prev" style="aspect-ratio:${screen.width || 9} / ${screen.height || 19.5}${screen.width > screen.height ? ';width:min(60vw,300px)' : ''}">${lockPrevHTML()}</div>
+    <div class="m-lock-prev" style="aspect-ratio:${LOCK2_APK ? `${Math.min(screen.width, screen.height) || 9} / ${Math.max(screen.width, screen.height) || 19.5}` : `${screen.width || 9} / ${screen.height || 19.5}`}${screen.width > screen.height ? ';width:min(60vw,300px)' : ''}">${lockPrevHTML()}</div>
     <div class="m-set"><span>잠금화면에 띄우기</span>${seg('on', [[true, '켜기'], [false, '끄기']])}</div>
     ${lockBgRow()}
     ${range('op', '불투명도', 20, 100, Math.round(c.op * 100), `${Math.round(c.op * 100)}%`)}
-    ${range('size', '크기', 40, 85, c.size, `${c.size}%`)}
+    ${LOCK2_APK ? range('area', '크기', 50, 100, c.area, `${c.area}%`) : range('size', '크기', 40, 85, c.size, `${c.size}%`)}
     ${range('pos', '위치', 0, 100, c.pos, posTxt(c.pos))}
     <div class="m-set"><span>글씨 색</span>${seg('ink', [[0, '자동'], [1, '어둡게'], [2, '밝게']])}</div>
     <div class="m-set"><span>사진 일기</span>${seg('photo', [[true, '보이기'], [false, '숨기기']])}</div>
