@@ -717,6 +717,16 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 }
 @keyframes dayIn { from { transform: translateX(calc(100% + 24px)); } }
 /* 설정 → 달력 위젯 불투명도 (안드로이드 앱) */
+.m-btn.m-btn-sm { width: auto; height: 36px; padding: 0 16px; font-size: 14px; border-radius: 12px; flex-shrink: 0; }
+/* 잠금화면 달력 시트 */
+.m-lock .m-set { padding: 8px 0; }
+.m-lock .m-set > span { word-break: keep-all; }
+.m-lock-prev { position: relative; align-self: center; width: min(36vw, 150px); aspect-ratio: 9 / 19.5; border-radius: 18px; overflow: hidden; background: var(--hover); box-shadow: var(--shadow-soft); }
+.m-lock-prev img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.m-lock-empty { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-2); font-size: 14px; }
+.m-lock-empty .ic { width: 30px; height: 30px; }
+.m-lock-busy { position: absolute; right: 10px; top: 10px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); border-top-color: var(--accent); animation: m-spin .8s linear infinite; }
+@keyframes m-spin { to { transform: rotate(360deg); } }
 .m-range { display: flex; align-items: center; gap: 10px; }
 .m-range input { width: min(46vw, 180px); accent-color: var(--accent); }
 .m-range b { min-width: 3em; text-align: right; font-weight: normal; color: var(--text-2); font-variant-numeric: tabular-nums; }

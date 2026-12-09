@@ -1163,6 +1163,19 @@ document.addEventListener('click', (e) => {
       break;
     case 'go-login': location.href = location.pathname; break;
     case 'apk-update': installApk(); break;
+    case 'lock-open': openLockSheet(); break;
+    case 'lock-bg': lockPickBg(); break;
+    case 'lock-set': {
+      let v;
+      try { v = JSON.parse(el.dataset.v); } catch (_) { break; }
+      const k = el.dataset.k;
+      if (!(k in LOCK_DEF)) break;
+      if (k === 'on' && v && !lockHasBg) { lockPickBg(); break; } // 배경 사진부터 골라요
+      lockCfg[k] = v;
+      lockRerender();
+      lockSave({ force: k === 'on' });
+      break;
+    }
     case 'apk-hint-close': try { localStorage.setItem('haru-apk-hint-closed', '1'); } catch (_) { /* 무시 */ } render(); break;
     case 'hard-reload': hardReload(); break;
     // 캘린더 연동
@@ -1951,8 +1964,10 @@ const HaruWidget = (() => {
   return {
     update: (o) => call('update', o), takePending: () => call('takePending'), installApk: (o) => call('installApk', o),
     syncPhotos: (o) => call('syncPhotos', o), savePhotos: (o) => call('savePhotos', o), // APK 1.8.1~
+    lockGet: () => call('lockGet'), lockSet: (o) => call('lockSet', o), lockBg: (o) => call('lockBg', o), lockPreview: (o) => call('lockPreview', o), // APK 1.9.0~
   };
 })();
+const LOCK_APK = !!ANDROID_APP && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 10900;
 // 달력 위젯 배경 불투명도: 이 기기에만 저장해요 (PC 위젯 투명도와 따로)
 // 포스트잇 위젯 배경 불투명도도 따로 (1.25.8~, APK 1.8.4~)
 const WIDGET_OP = { cal: { key: 'haru-widget-op', def: 60, label: '달력 위젯 불투명도' }, note: { key: 'haru-widget-note-op', def: 100, label: '포스트잇 위젯 불투명도' } };
@@ -1968,8 +1983,124 @@ function widgetSetHTML() {
     const { label } = WIDGET_OP[kind];
     return `<div class="m-set"><span>${label}</span><div class="m-range"><input type="range" min="20" max="100" step="5" value="${v}" data-wop="${kind}" aria-label="${label}"><b data-wop-val="${kind}">${v}%</b></div></div>`;
   };
-  return `<div class="m-card m-pad">${row('cal')}${row('note')}</div>`;
+  const lock = LOCK_APK ? '<div class="m-set"><span>잠금화면 달력</span><button class="m-btn m-btn-sm" data-a="lock-open">설정</button></div>' : '';
+  return `<div class="m-card m-pad">${row('cal')}${row('note')}${lock}</div>`;
 }
+
+// ---- 잠금화면 달력 (APK 1.9.0~): 고른 사진 위에 달력을 선으로 그려서 잠금화면 배경으로 넣어요 ----
+const LOCK_HEARTS = ['#ffb3c6', '#ffc4d9', '#ffc9a8', '#ffe29a', '#c8ecb1', '#b5e6e0', '#b9d7ff', '#cdbdff', '#f3b8ec', '#e3d5ca'];
+const LOCK_DEF = { on: false, op: 0.9, size: 62, pos: 100, heart: LOCK_HEARTS[0], photo: true, ink: 0 };
+let lockCfg = { ...LOCK_DEF };
+let lockHasBg = false;
+let lockImg = '';
+let lockBusy = false;
+let lockT = 0;
+let lockPrevT = 0;
+function lockSheetHTML() {
+  const c = lockCfg;
+  const seg = (k, opts) => `<div class="m-seg">${opts.map(([v, l]) => `<button class="${c[k] === v ? 'on' : ''}" data-a="lock-set" data-k="${k}" data-v="${JSON.stringify(v)}">${l}</button>`).join('')}</div>`;
+  const range = (k, label, min, max, val, txt) => `<div class="m-set"><span>${label}</span><div class="m-range"><input type="range" min="${min}" max="${max}" step="1" value="${val}" data-lock="${k}" aria-label="${label}"><b data-lock-val="${k}">${txt}</b></div></div>`;
+  const posTxt = (v) => (v <= 15 ? '위' : v >= 85 ? '아래' : '가운데');
+  return `<div class="m-ddsheet m-lock">
+    <h3>잠금화면 달력</h3>
+    <div class="m-lock-prev" style="aspect-ratio:${screen.width || 9} / ${screen.height || 19.5}${screen.width > screen.height ? ';width:min(60vw,300px)' : ''}">${lockPrevHTML()}</div>
+    <div class="m-set"><span>잠금화면에 띄우기</span>${seg('on', [[true, '켜기'], [false, '끄기']])}</div>
+    <div class="m-set"><span>배경 사진</span><button class="m-btn m-btn-sm" data-a="lock-bg">${lockHasBg ? '바꾸기' : '고르기'}</button></div>
+    ${range('op', '불투명도', 20, 100, Math.round(c.op * 100), `${Math.round(c.op * 100)}%`)}
+    ${range('size', '크기', 40, 85, c.size, `${c.size}%`)}
+    ${range('pos', '위치', 0, 100, c.pos, posTxt(c.pos))}
+    <div class="m-set"><span>글씨 색</span>${seg('ink', [[0, '자동'], [1, '어둡게'], [2, '밝게']])}</div>
+    <div class="m-set"><span>사진 일기</span>${seg('photo', [[true, '보이기'], [false, '숨기기']])}</div>
+    <div class="m-set col"><span>오늘 하트 색</span><div class="m-swatches">${LOCK_HEARTS.map((h) => `<button class="m-sw ${c.heart === h ? 'on' : ''}" style="--c:${h}" data-a="lock-set" data-k="heart" data-v='"${h}"' aria-label="${h}"></button>`).join('')}</div></div>
+  </div>`;
+}
+function lockPrevHTML() {
+  const body = lockImg ? `<img src="${lockImg}" alt="미리보기">` : lockHasBg ? '' : `<button class="m-lock-empty" data-a="lock-bg">${icon('calendar')}<span>배경 사진 고르기</span></button>`;
+  return `${body}${lockBusy ? '<i class="m-lock-busy"></i>' : ''}`;
+}
+function lockSheet() { const sh = topSheet(); return sh && sh.el.classList.contains('locksheet') ? sh : null; }
+function lockRerender() { const sh = lockSheet(); if (sh) rerenderSheet(sh, lockSheetHTML()); }
+// 미리보기만 바꿔요 (슬라이더를 잡고 있어도 끊기지 않게)
+function lockPrevPaint() { const sh = lockSheet(); const box = sh && $('.m-lock-prev', sh.el); if (box) box.innerHTML = lockPrevHTML(); }
+async function openLockSheet() {
+  if (!HaruWidget || !LOCK_APK) return;
+  try {
+    const r = await HaruWidget.lockGet();
+    if (r && r.supported === false) { toast('안드로이드 7 이상에서만 쓸 수 있어요'); return; }
+    lockHasBg = !!(r && r.hasBg);
+    let saved = {};
+    try { saved = JSON.parse((r && r.cfg) || '{}') || {}; } catch (_) { saved = {}; }
+    lockCfg = { ...LOCK_DEF, ...saved };
+  } catch (_) { toast('앱을 최신 버전으로 업데이트해 주세요'); return; }
+  lockImg = '';
+  openSheet(lockSheetHTML(), { cls: 'locksheet' });
+  lockPreview();
+}
+async function lockPreview() {
+  if (!lockHasBg) { lockImg = ''; lockPrevPaint(); return; }
+  lockBusy = true; lockPrevPaint();
+  try {
+    const r = await HaruWidget.lockPreview({ width: Math.round(Math.min(720, 260 * (window.devicePixelRatio || 2))) });
+    lockImg = (r && r.img) || '';
+  } catch (_) { /* 무시 */ }
+  lockBusy = false; lockPrevPaint();
+}
+// 바꾼 설정을 저장하고 (켜져 있으면) 잠금화면에 넣어요. 슬라이더는 손을 뗄 때까지 조금 기다려요
+function lockSave({ wait = 0, force = false } = {}) {
+  clearTimeout(lockT);
+  lockT = setTimeout(async () => {
+    try {
+      const r = await HaruWidget.lockSet({ json: JSON.stringify(lockCfg), apply: true, force });
+      if (r && r.err) toast(r.err);
+      else if (force && lockCfg.on) toast('잠금화면에 넣었어요');
+    } catch (_) { toast('저장하지 못했어요'); }
+  }, wait);
+  clearTimeout(lockPrevT);
+  lockPrevT = setTimeout(lockPreview, wait + 50);
+}
+function lockPickBg() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    lockBusy = true; lockPrevPaint();
+    try {
+      const url = URL.createObjectURL(f);
+      const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+      // 화면보다 너무 크지 않게 줄여서 넘겨요 (긴 쪽 2800px)
+      const k = Math.min(1, 2800 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * k));
+      cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      const data = cv.toDataURL('image/jpeg', 0.9).split(',')[1] || '';
+      const r = await HaruWidget.lockBg({ data });
+      if (!r || !r.ok) throw new Error('bad');
+      lockHasBg = true;
+      lockCfg.on = true; // 사진을 고르면 바로 켜요
+      lockBusy = false;
+      lockRerender();
+      lockSave({ force: true });
+    } catch (_) {
+      lockBusy = false; lockPrevPaint();
+      toast('사진을 읽지 못했어요');
+    }
+  };
+  inp.click();
+}
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el || !el.matches || !el.matches('input[data-lock]')) return;
+  const k = el.dataset.lock;
+  const v = Number(el.value);
+  lockCfg[k] = k === 'op' ? v / 100 : v;
+  const b = $(`[data-lock-val="${k}"]`);
+  if (b) b.textContent = k === 'pos' ? (v <= 15 ? '위' : v >= 85 ? '아래' : '가운데') : `${v}%`;
+  lockSave({ wait: 700 });
+});
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (!el || !el.matches || !el.matches('input[data-wop]')) return;
