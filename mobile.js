@@ -1216,6 +1216,7 @@ document.addEventListener('click', (e) => {
     case 'lock-open': openLockSheet(); break;
     case 'lock-bg': lockPickBg(); break;
     case 'lock-perm': lockAskPerm(); break;
+    case 'upd-perm': updAskPerm(); break;
     case 'lock-set': {
       let v;
       try { v = JSON.parse(el.dataset.v); } catch (_) { break; }
@@ -1668,7 +1669,7 @@ function setupUpdates() {
   checkApk();
   // 서버에 올라간 빌드 번호를 직접 봐요: 안드로이드 앱(갤럭시 폰 · 탭)은 화면을 서비스 워커 없이 받아서
   // 위의 controllerchange 가 오지 않아 예전 버전에 머물렀어요 → 켤 때 · 돌아올 때 · 10분마다 확인해요
-  const onBack = () => { if (!document.hidden) { checkApk(); checkWebVersion(); } };
+  const onBack = () => { if (!document.hidden) { updOnBack(); checkApk(); checkWebVersion(); } };
   document.addEventListener('visibilitychange', onBack);
   document.addEventListener('resume', onBack); // 안드로이드 앱이 다시 앞으로 올 때
   window.addEventListener('focus', onBack);
@@ -1729,13 +1730,56 @@ async function checkApk() {
     if (!r.ok) return;
     apkInfo = (await r.json()).android || null;
   } catch (_) { return; }
-  if (!apkInfo || !ANDROID_APP || apkNotified) return;
-  const mine = Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]);
-  if (apkInfo.versionCode > mine) {
-    apkNotified = true;
-    toast(`안드로이드 앱 새 버전 ${apkInfo.version} 이 나왔어요`, { action: '업데이트', timeout: 30000, onAction: installApk });
-    if (state.data) render(); // 오늘 화면 맨 위에 "새 앱 설치" 띠
+  if (!apkInfo || !ANDROID_APP) return;
+  if (UPD_APK) await updRefresh();
+  if (!apkNewer()) { updAskOnce(); return; } // 새 앱이 있으면 "업데이트" 알림에서 같이 물어봐요
+  // 1.11.0~: 새 앱을 미리 받아 두면, 앱을 닫아 둔 동안 알아서 설치돼요
+  if (UPD_APK && !updPreparing) {
+    updPreparing = true;
+    HaruWidget.updPrepare({ url: apkUrl(), versionCode: apkInfo.versionCode })
+      .then((s) => { updSt = s; if (state.data) render(); })
+      .catch(() => {})
+      .finally(() => { updPreparing = false; });
   }
+  if (apkNotified) return;
+  apkNotified = true;
+  if (UPD_APK && updSt && updSt.canAuto) { if (state.data) render(); return; } // 알아서 설치되니 알림은 안 띄워요
+  toast(`안드로이드 앱 새 버전 ${apkInfo.version} 이 나왔어요`, { action: '업데이트', timeout: 30000, onAction: installApk });
+  if (state.data) render(); // 오늘 화면 맨 위에 "새 앱 설치" 띠
+}
+// ---- 앱 자동 업데이트 (APK 1.11.0~) ----
+let updSt = null; // { sdk, canInstall, canAuto, ready, blocked, err }
+let updPreparing = false;
+let updPermWait = false; // 설치 허용을 켜러 갔어요
+let apkWantInstall = false; // 설치 허용을 켜고 돌아오면 바로 설치해요
+const apkUrl = () => { const u = new URL(apkInfo.apk, location.href); u.searchParams.set('v', String(apkInfo.versionCode)); return u.href; };
+async function updRefresh() {
+  if (!UPD_APK) return null;
+  try { updSt = await HaruWidget.updState(); } catch (_) { /* 무시 */ }
+  return updSt;
+}
+// 처음 한 번: 설치 허용을 켜 두면 다음부터 새 앱이 알아서 설치돼요
+function updAskOnce() {
+  if (!UPD_APK || !updSt || updSt.sdk < 31 || updSt.canInstall) return;
+  try { if (localStorage.getItem('haru-upd-asked')) return; localStorage.setItem('haru-upd-asked', '1'); } catch (_) { return; }
+  toast('새 앱이 나오면 알아서 설치되게 할까요?', { action: '켜기', timeout: 20000, onAction: updAskPerm });
+}
+async function updAskPerm() {
+  try {
+    const r = await HaruWidget.updPerm();
+    if (r && r.opened) { updPermWait = true; toast('"이 출처의 앱 설치 허용"을 켜고 돌아와 주세요', { timeout: 8000 }); } else { await updRefresh(); render(); }
+  } catch (err) { toast(err.message || '설정 화면을 열지 못했어요'); }
+}
+// 설정 화면에서 돌아왔을 때
+async function updOnBack() {
+  if (!UPD_APK || (!updPermWait && !apkWantInstall)) return;
+  const s = await updRefresh();
+  if (!s || !s.canInstall) return;
+  const wasPerm = updPermWait;
+  updPermWait = false;
+  if (apkWantInstall) { apkWantInstall = false; installApk(); return; }
+  if (wasPerm) toast(s.canAuto ? '앱 자동 업데이트를 켰어요' : '설치를 허용했어요');
+  if (apkNewer()) checkApk(); else render();
 }
 // 새 앱이 있으면 오늘 화면 맨 위에 계속 보여줘요 (알림은 놓치기 쉬워요)
 function apkBanner() {
@@ -1747,12 +1791,23 @@ function apkBanner() {
     return `<div class="m-apk"><span><b>하루플래너 안드로이드 앱</b><small>지금은 웹(브라우저)으로 열려 있어요. 삼성 캘린더 연동 · 홈 화면 위젯은 앱에서만 돼요</small></span><a class="m-apk-get" href="HaruPlanner.apk" download>앱 받기</a><button class="m-apk-x" data-a="apk-hint-close" aria-label="닫기">${icon('x')}</button></div>`;
   }
   if (!ANDROID_APP || !apkInfo || !apkNewer()) return '';
-  return `<button class="m-apk" data-a="apk-update"><span><b>새 안드로이드 앱 ${esc(apkInfo.version)}</b><small>지금 ${esc(ANDROID_APP.slice(1).join('.'))} · 눌러서 받은 파일을 열면 설치돼요</small></span><i>설치</i></button>`;
+  const how = !UPD_APK ? '눌러서 받은 파일을 열면 설치돼요' : updSt && updSt.canAuto && !updSt.blocked ? '앱을 닫아 두면 알아서 설치돼요' : '눌러서 설치해요';
+  return `<button class="m-apk" data-a="apk-update"><span><b>새 안드로이드 앱 ${esc(apkInfo.version)}</b><small>지금 ${esc(ANDROID_APP.slice(1).join('.'))} · ${how}</small></span><i>설치</i></button>`;
 }
 const apkNewer = () => !!(apkInfo && ANDROID_APP && apkInfo.versionCode > Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]));
 // 새 APK: 1.2.0 ~ 1.8.1 은 앱 안에서 받아 설치 화면을 띄우고, 1.8.2 부터는 브라우저로 받아요 (설치 권한을 빼서)
 async function installApk() {
   if (!apkInfo) return;
+  // 1.11.0~: 앱이 직접 받아서 설치해요 (설치 허용이 꺼져 있으면 먼저 켜러 가요)
+  if (UPD_APK) {
+    try {
+      toast('새 앱을 받는 중이에요…', { timeout: 6000 });
+      const r = await HaruWidget.updInstall({ url: apkUrl(), versionCode: apkInfo.versionCode });
+      if (r && r.needPermission) { apkWantInstall = true; toast('"이 출처의 앱 설치 허용"을 켜고 돌아오면 바로 설치돼요', { timeout: 8000 }); } else if (r && r.started) toast('설치하는 중이에요. 끝나면 앱이 닫히니 다시 열어 주세요', { timeout: 10000 });
+      else toast('설치를 시작하지 못했어요. 다시 눌러 주세요');
+    } catch (err) { toast(err.message || '새 앱을 받지 못했어요'); }
+    return;
+  }
   const url = new URL(apkInfo.apk, location.href).href;
   if (HaruWidget && HaruWidget.installApk) {
     try {
@@ -2116,9 +2171,11 @@ const HaruWidget = (() => {
     syncPhotos: (o) => call('syncPhotos', o), savePhotos: (o) => call('savePhotos', o), // APK 1.8.1~
     lockGet: () => call('lockGet'), lockSet: (o) => call('lockSet', o), lockBg: (o) => call('lockBg', o), lockPreview: (o) => call('lockPreview', o), // APK 1.9.0~
     lockPerm: () => call('lockPerm'), // APK 1.10.0~
+    updState: () => call('updState'), updPrepare: (o) => call('updPrepare', o), updInstall: (o) => call('updInstall', o), updPerm: () => call('updPerm'), // APK 1.11.0~
   };
 })();
 const LOCK_APK = !!ANDROID_APP && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 10900;
+const UPD_APK = !!HaruWidget && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 11100;
 // 달력 위젯 배경 불투명도: 이 기기에만 저장해요 (PC 위젯 투명도와 따로)
 // 포스트잇 위젯 배경 불투명도도 따로 (1.25.8~, APK 1.8.4~)
 const WIDGET_OP = { cal: { key: 'haru-widget-op', def: 60, label: '달력 위젯 불투명도' }, note: { key: 'haru-widget-note-op', def: 100, label: '포스트잇 위젯 불투명도' } };
@@ -2135,7 +2192,8 @@ function widgetSetHTML() {
     return `<div class="m-set"><span>${label}</span><div class="m-range"><input type="range" min="20" max="100" step="5" value="${v}" data-wop="${kind}" aria-label="${label}"><b data-wop-val="${kind}">${v}%</b></div></div>`;
   };
   const lock = LOCK_APK ? '<div class="m-set"><span>잠금화면 달력</span><button class="m-btn m-btn-sm" data-a="lock-open">설정</button></div>' : '';
-  return `<div class="m-card m-pad">${row('cal')}${row('note')}${lock}</div>`;
+  const upd = UPD_APK && updSt && updSt.sdk >= 31 ? `<div class="m-set"><span>앱 자동 업데이트</span>${updSt.canAuto ? '<span class="m-muted">켜짐</span>' : '<button class="m-btn m-btn-sm" data-a="upd-perm">켜기</button>'}</div>` : '';
+  return `<div class="m-card m-pad">${row('cal')}${row('note')}${lock}${upd}</div>`;
 }
 
 // ---- 잠금화면 달력 (APK 1.9.0~): 배경 사진 위에 달력을 선으로 그려서 잠금화면 배경으로 넣어요 ----
