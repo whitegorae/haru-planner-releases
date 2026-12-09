@@ -1659,14 +1659,64 @@ function setupUpdates() {
     setInterval(check, 30 * 60 * 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   }).catch(() => {});
-  let shown = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || shown) return; // 처음 설치할 땐 알리지 않아요
-    shown = true;
+    if (!hadController) return; // 처음 설치할 땐 알리지 않아요
     autoReload();
   });
   checkApk();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkApk(); });
+  // 서버에 올라간 빌드 번호를 직접 봐요: 안드로이드 앱(갤럭시 폰 · 탭)은 화면을 서비스 워커 없이 받아서
+  // 위의 controllerchange 가 오지 않아 예전 버전에 머물렀어요 → 켤 때 · 돌아올 때 · 10분마다 확인해요
+  const onBack = () => { if (!document.hidden) { checkApk(); checkWebVersion(); } };
+  document.addEventListener('visibilitychange', onBack);
+  document.addEventListener('resume', onBack); // 안드로이드 앱이 다시 앞으로 올 때
+  window.addEventListener('focus', onBack);
+  window.addEventListener('online', () => checkWebVersion(true));
+  setInterval(() => checkWebVersion(), 10 * 60 * 1000);
+  setTimeout(() => checkWebVersion(true), 4000);
+}
+// ---------- 웹 앱 새 버전 확인 (version.json) ----------
+let verLastAt = 0;
+let verBusy = false;
+const UPD_KEY = 'haru-upd-try';
+async function checkWebVersion(force) {
+  if (DEMO || !APP_BUILD || verBusy || reloading) return;
+  if (!force && Date.now() - verLastAt < 60 * 1000) return;
+  verLastAt = Date.now();
+  let live = null;
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (r.ok) live = await r.json();
+  } catch (_) { return; }
+  if (!live || !live.build) return;
+  let tried = null;
+  try { tried = JSON.parse(localStorage.getItem(UPD_KEY) || 'null'); } catch (_) { /* 무시 */ }
+  if (live.build === APP_BUILD) { if (tried) try { localStorage.removeItem(UPD_KEY); } catch (_) { /* 무시 */ } return; }
+  // 같은 빌드로 두 번 바꿔 봤는데도 안 되면 10분 쉬어요 (서버 쪽 파일이 아직 덜 퍼졌을 때 계속 새로고침하지 않게)
+  const same = tried && tried.b === live.build && Date.now() - tried.at < 10 * 60 * 1000;
+  if (same && tried.n >= 2) return;
+  try { localStorage.setItem(UPD_KEY, JSON.stringify({ b: live.build, at: same ? tried.at : Date.now(), n: (same ? tried.n : 0) + 1 })); } catch (_) { /* 무시 */ }
+  verBusy = true;
+  // 서비스 워커가 새 파일을 다 받아 두면 그걸로, 못 받으면 저장본을 지우고 서버에서 바로 받아요
+  const ready = await swReadyFor(live.cache, 20000);
+  verBusy = false;
+  autoReload(!ready);
+}
+// 새 빌드의 서비스 워커가 켜지고 그 저장본이 생겼는지 (최대 ms 기다려요)
+async function swReadyFor(cacheName, ms) {
+  try {
+    if (!('serviceWorker' in navigator) || !cacheName) return false;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return false;
+    await Promise.race([reg.update().catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+    const w = reg.installing || reg.waiting;
+    if (w) {
+      await new Promise((res) => {
+        const t = setTimeout(res, ms);
+        w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') { clearTimeout(t); res(); } });
+      });
+    }
+    return !!reg.active && await caches.has(cacheName);
+  } catch (_) { return false; }
 }
 let apkInfo = null;
 let apkNotified = false;
@@ -1717,13 +1767,30 @@ async function installApk() {
 async function hardReload() {
   toast('최신 버전을 받는 중이에요…', { timeout: 4000 });
   try { if (!DEMO && Cloud.isActive()) await Cloud.flushNow(2000); } catch (_) { /* 무시 */ }
+  await clearWebCache();
+  location.replace(freshUrl());
+}
+async function clearWebCache() {
   try { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.startsWith('haru-mobile-')).map((k) => caches.delete(k))); } catch (_) { /* 무시 */ }
   try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map((r) => r.unregister())); } catch (_) { /* 무시 */ }
-  location.replace(`${location.pathname}?r=${Date.now()}`);
+}
+// 주소 끝에 새 꼬리표(?r=…)를 붙여요 → 중간 서버(GitHub Pages 10분 캐시)에 남은 예전 화면을 건너뛰어요
+function freshUrl() {
+  const q = new URLSearchParams(location.search);
+  q.set('r', Date.now().toString(36));
+  return `${location.pathname}?${q}`;
 }
 // 웹 앱 새 버전: 버튼 없이 바꿔요. 화면을 안 보고 있으면 바로, 보고 있으면 시트 · 입력이 끝난 뒤에 새로고침해요.
-function autoReload() {
-  const go = () => { const f = !DEMO && Cloud.isActive() ? Cloud.flushNow(1500) : Promise.resolve(); f.catch(() => {}).finally(() => location.reload()); };
+// hard: 폰에 저장해 둔 화면 파일까지 지우고 받아요 (서비스 워커가 새 파일을 못 받아 뒀을 때)
+let reloading = false;
+function autoReload(hard) {
+  if (reloading) return;
+  reloading = true;
+  const go = async () => {
+    try { if (!DEMO && Cloud.isActive()) await Cloud.flushNow(1500); } catch (_) { /* 무시 */ }
+    if (hard) await clearWebCache();
+    location.replace(freshUrl());
+  };
   if (document.hidden) { go(); return; }
   toast('새 버전으로 바꾸는 중이에요…', { timeout: 3000 });
   const typing = () => { const a = document.activeElement; return !!(a && a.matches && a.matches('input, textarea') && String(a.value || '').length); };
@@ -2378,7 +2445,7 @@ function diagData() {
   const d = typeof DevCal !== 'undefined' ? DevCal.status() : null;
   const c = typeof DevCal !== 'undefined' ? DevCal.config() : {};
   return {
-    app: APP_VERSION, apk: ANDROID_APP ? ANDROID_APP.slice(1).join('.') : null, ua: navigator.userAgent.slice(0, 180), bg: !!(typeof BG_DEVCAL !== 'undefined' && BG_DEVCAL),
+    app: APP_VERSION, apk: ANDROID_APP ? ANDROID_APP.slice(1).join('.') : null, ua: navigator.userAgent.slice(0, 180), swCtl: !!(navigator.serviceWorker && navigator.serviceWorker.controller), bg: !!(typeof BG_DEVCAL !== 'undefined' && BG_DEVCAL),
     devcal: d && {
       available: d.available, granted: d.granted, on: !!c.on, busy: d.busy, error: d.error || null, warn: d.warn || null,
       lastAt: d.lastAt ? new Date(d.lastAt).toISOString() : null, changedAt: d.changedAt ? new Date(d.changedAt).toISOString() : null, changedN: d.changedN || 0,
