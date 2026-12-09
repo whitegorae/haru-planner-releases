@@ -1215,12 +1215,14 @@ document.addEventListener('click', (e) => {
     case 'apk-update': installApk(); break;
     case 'lock-open': openLockSheet(); break;
     case 'lock-bg': lockPickBg(); break;
+    case 'lock-perm': lockAskPerm(); break;
     case 'lock-set': {
       let v;
       try { v = JSON.parse(el.dataset.v); } catch (_) { break; }
       const k = el.dataset.k;
       if (!(k in LOCK_DEF)) break;
-      if (k === 'on' && v && !lockHasBg) { lockPickBg(); break; } // 배경 사진부터 골라요
+      if (k === 'on' && v && lockAuto && !lockCanRead) { lockAskPerm(); break; } // 배경화면 읽기 권한부터
+      if (k === 'on' && v && !lockHasBg) { lockPickBg(); break; } // (예전 앱 · 배경화면을 못 읽을 때) 사진부터 골라요
       lockCfg[k] = v;
       lockRerender();
       lockSave({ force: k === 'on' });
@@ -2113,6 +2115,7 @@ const HaruWidget = (() => {
     update: (o) => call('update', o), takePending: () => call('takePending'), installApk: (o) => call('installApk', o),
     syncPhotos: (o) => call('syncPhotos', o), savePhotos: (o) => call('savePhotos', o), // APK 1.8.1~
     lockGet: () => call('lockGet'), lockSet: (o) => call('lockSet', o), lockBg: (o) => call('lockBg', o), lockPreview: (o) => call('lockPreview', o), // APK 1.9.0~
+    lockPerm: () => call('lockPerm'), // APK 1.10.0~
   };
 })();
 const LOCK_APK = !!ANDROID_APP && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 10900;
@@ -2135,11 +2138,16 @@ function widgetSetHTML() {
   return `<div class="m-card m-pad">${row('cal')}${row('note')}${lock}</div>`;
 }
 
-// ---- 잠금화면 달력 (APK 1.9.0~): 고른 사진 위에 달력을 선으로 그려서 잠금화면 배경으로 넣어요 ----
+// ---- 잠금화면 달력 (APK 1.9.0~): 배경 사진 위에 달력을 선으로 그려서 잠금화면 배경으로 넣어요 ----
+// APK 1.10.0~: 사진을 따로 고르지 않고 지금 쓰는 배경화면을 그대로 바탕으로 써요 (배경화면을 바꾸면 알아서 따라가요)
 const LOCK_HEARTS = ['#ffb3c6', '#ffc4d9', '#ffc9a8', '#ffe29a', '#c8ecb1', '#b5e6e0', '#b9d7ff', '#cdbdff', '#f3b8ec', '#e3d5ca'];
 const LOCK_DEF = { on: false, op: 0.9, size: 62, pos: 100, heart: LOCK_HEARTS[0], photo: true, ink: 0 };
 let lockCfg = { ...LOCK_DEF };
 let lockHasBg = false;
+let lockAuto = false; // 지금 배경화면을 읽는 앱인지
+let lockCanRead = false; // 배경화면 읽기 권한
+let lockReadErr = false; // 읽어 보려다 못 읽음 (움직이는 배경화면 등) → 사진을 직접 고르게
+let lockWantOn = false; // 권한을 받으러 갔다 오면 켜요
 let lockImg = '';
 let lockBusy = false;
 let lockT = 0;
@@ -2153,7 +2161,7 @@ function lockSheetHTML() {
     <h3>잠금화면 달력</h3>
     <div class="m-lock-prev" style="aspect-ratio:${screen.width || 9} / ${screen.height || 19.5}${screen.width > screen.height ? ';width:min(60vw,300px)' : ''}">${lockPrevHTML()}</div>
     <div class="m-set"><span>잠금화면에 띄우기</span>${seg('on', [[true, '켜기'], [false, '끄기']])}</div>
-    <div class="m-set"><span>배경 사진</span><button class="m-btn m-btn-sm" data-a="lock-bg">${lockHasBg ? '바꾸기' : '고르기'}</button></div>
+    ${lockBgRow()}
     ${range('op', '불투명도', 20, 100, Math.round(c.op * 100), `${Math.round(c.op * 100)}%`)}
     ${range('size', '크기', 40, 85, c.size, `${c.size}%`)}
     ${range('pos', '위치', 0, 100, c.pos, posTxt(c.pos))}
@@ -2162,10 +2170,53 @@ function lockSheetHTML() {
     <div class="m-set col"><span>오늘 하트 색</span><div class="m-swatches">${LOCK_HEARTS.map((h) => `<button class="m-sw ${c.heart === h ? 'on' : ''}" style="--c:${h}" data-a="lock-set" data-k="heart" data-v='"${h}"' aria-label="${h}"></button>`).join('')}</div></div>
   </div>`;
 }
+// 배경 줄: 예전 앱은 사진 고르기, 새 앱은 권한이 없거나 배경화면을 못 읽었을 때만 보여요
+function lockBgRow() {
+  if (!lockAuto) return `<div class="m-set"><span>배경 사진</span><button class="m-btn m-btn-sm" data-a="lock-bg">${lockHasBg ? '바꾸기' : '고르기'}</button></div>`;
+  if (!lockCanRead) return '<div class="m-set"><span>배경화면 읽기</span><button class="m-btn m-btn-sm" data-a="lock-perm">허용하기</button></div>';
+  if (lockReadErr) return '<div class="m-set"><span>지금 배경화면을 읽지 못했어요</span><button class="m-btn m-btn-sm" data-a="lock-bg">사진 고르기</button></div>';
+  return '';
+}
 function lockPrevHTML() {
-  const body = lockImg ? `<img src="${lockImg}" alt="미리보기">` : lockHasBg ? '' : `<button class="m-lock-empty" data-a="lock-bg">${icon('calendar')}<span>배경 사진 고르기</span></button>`;
+  let empty = `<button class="m-lock-empty" data-a="lock-bg">${icon('calendar')}<span>배경 사진 고르기</span></button>`;
+  if (lockAuto && !lockCanRead) empty = `<button class="m-lock-empty" data-a="lock-perm">${icon('calendar')}<span>지금 배경화면 위에 달력을 얹어요</span><small>배경화면을 읽을 수 있게 허용해 주세요</small></button>`;
+  const body = lockImg ? `<img src="${lockImg}" alt="미리보기">` : lockHasBg ? '' : empty;
   return `${body}${lockBusy ? '<i class="m-lock-busy"></i>' : ''}`;
 }
+// 배경화면 읽기 권한: 안드로이드 13 부터는 설정 화면에서 "모든 파일 접근"을 켜고 돌아와요
+async function lockAskPerm() {
+  lockWantOn = true;
+  try {
+    const r = await HaruWidget.lockPerm();
+    if (r && r.opened === false) { await lockReload(); return; } // 이미 있어요
+    toast('"모든 파일에 접근 허용"을 켜고 돌아와 주세요', { timeout: 8000 });
+    // 안드로이드 12 이하는 권한 창이 앱 위에 떠서 화면이 가려지지 않아요 → 잠깐 동안 직접 확인해요
+    let n = 0;
+    const poll = async () => {
+      if (!lockWantOn || !lockSheet() || ++n > 40) return;
+      const g = await HaruWidget.lockGet().catch(() => null);
+      if (g && g.canRead) { lockReload(); return; }
+      setTimeout(poll, 1500);
+    };
+    setTimeout(poll, 1500);
+  } catch (_) { toast('설정 화면을 열지 못했어요'); }
+}
+// 권한 화면에서 돌아오면 다시 확인하고, 켜려던 거면 켜요
+async function lockReload() {
+  const r = await HaruWidget.lockGet().catch(() => null);
+  if (!r) return;
+  lockCanRead = !!r.canRead;
+  lockReadErr = !!r.readErr;
+  lockHasBg = !!r.hasBg;
+  if (lockWantOn && lockCanRead) {
+    lockWantOn = false;
+    if (lockHasBg) { lockCfg.on = true; lockRerender(); lockSave({ force: true }); return; }
+    if (lockReadErr) toast('지금 배경화면을 읽지 못했어요. 사진을 골라 주세요');
+  }
+  lockRerender();
+  lockPreview();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && lockAuto && lockSheet()) lockReload(); });
 function lockSheet() { const sh = topSheet(); return sh && sh.el.classList.contains('locksheet') ? sh : null; }
 function lockRerender() { const sh = lockSheet(); if (sh) rerenderSheet(sh, lockSheetHTML()); }
 // 미리보기만 바꿔요 (슬라이더를 잡고 있어도 끊기지 않게)
@@ -2176,6 +2227,10 @@ async function openLockSheet() {
     const r = await HaruWidget.lockGet();
     if (r && r.supported === false) { toast('안드로이드 7 이상에서만 쓸 수 있어요'); return; }
     lockHasBg = !!(r && r.hasBg);
+    lockAuto = !!(r && r.auto);
+    lockCanRead = !!(r && r.canRead);
+    lockReadErr = !!(r && r.readErr);
+    lockWantOn = false;
     let saved = {};
     try { saved = JSON.parse((r && r.cfg) || '{}') || {}; } catch (_) { saved = {}; }
     lockCfg = { ...LOCK_DEF, ...saved };
