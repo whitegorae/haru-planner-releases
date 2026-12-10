@@ -1744,7 +1744,7 @@ async function checkApk() {
   if (apkNotified) return;
   apkNotified = true;
   if (UPD_APK && updSt && updSt.canAuto) { if (state.data) render(); return; } // 알아서 설치되니 알림은 안 띄워요
-  toast(`안드로이드 앱 새 버전 ${apkInfo.version} 이 나왔어요`, { action: '업데이트', timeout: 30000, onAction: installApk });
+  toast(`업데이트가 있어요 (앱 ${apkInfo.version})`, { action: '업데이트하기', timeout: 30000, onAction: installApk });
   if (state.data) render(); // 오늘 화면 맨 위에 "새 앱 설치" 띠
 }
 // ---- 앱 자동 업데이트 (APK 1.11.0~) ----
@@ -1792,7 +1792,7 @@ function apkBanner() {
   }
   if (!ANDROID_APP || !apkInfo || !apkNewer()) return '';
   const how = !UPD_APK ? '눌러서 받은 파일을 열면 설치돼요' : updSt && updSt.canAuto && !updSt.blocked ? '앱을 닫아 두면 알아서 설치돼요' : '눌러서 설치해요';
-  return `<button class="m-apk" data-a="apk-update"><span><b>새 안드로이드 앱 ${esc(apkInfo.version)}</b><small>지금 ${esc(ANDROID_APP.slice(1).join('.'))} · ${how}</small></span><i>설치</i></button>`;
+  return `<button class="m-apk" data-a="apk-update"><span><b>업데이트가 있어요 (앱 ${esc(apkInfo.version)})</b><small>지금 ${esc(ANDROID_APP.slice(1).join('.'))} · ${how}</small></span><i>업데이트하기</i></button>`;
 }
 const apkNewer = () => !!(apkInfo && ANDROID_APP && apkInfo.versionCode > Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]));
 // 새 APK: 1.2.0 ~ 1.8.1 은 앱 안에서 받아 설치 화면을 띄우고, 1.8.2 부터는 브라우저로 받아요 (설치 권한을 빼서)
@@ -1849,10 +1849,13 @@ function autoReload(hard) {
     location.replace(freshUrl());
   };
   if (document.hidden) { go(); return; }
-  toast('새 버전으로 바꾸는 중이에요…', { timeout: 3000 });
+  // "업데이트가 있어요" 안내 + 바로 하기 버튼. 안 눌러도 몇 초 뒤 알아서 바뀌어요 (앱이 잠깐 꺼졌다 켜지듯 새로 열려요)
+  let done = false;
+  const now = () => { if (done) return; done = true; go(); };
+  toast('새 업데이트가 있어요. 잠시 뒤 알아서 바뀌어요', { action: '업데이트하기', onAction: now, timeout: 6000 });
   const typing = () => { const a = document.activeElement; return !!(a && a.matches && a.matches('input, textarea') && String(a.value || '').length); };
-  const tryGo = () => { if (topSheet() || typing()) { setTimeout(tryGo, 2000); return; } go(); };
-  setTimeout(tryGo, 2500);
+  const tryGo = () => { if (done) return; if (topSheet() || typing()) { setTimeout(tryGo, 2000); return; } now(); };
+  setTimeout(tryGo, 6000);
 }
 // ---------- 개발자 모드 (서버가 관리자 계정이라고 확인해 줄 때만) ----------
 let devHooked = false;
