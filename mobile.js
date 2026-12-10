@@ -2175,8 +2175,11 @@ const HaruWidget = (() => {
     lockGet: () => call('lockGet'), lockSet: (o) => call('lockSet', o), lockBg: (o) => call('lockBg', o), lockPreview: (o) => call('lockPreview', o), // APK 1.9.0~
     lockPerm: () => call('lockPerm'), // APK 1.10.0~
     updState: () => call('updState'), updPrepare: (o) => call('updPrepare', o), updInstall: (o) => call('updInstall', o), updPerm: () => call('updPerm'), // APK 1.11.0~
+    lockKit: (o) => call('lockKit', o), lockBgData: () => call('lockBgData'), lockPhotos: (o) => call('lockPhotos', o), lockPut: (o) => call('lockPut', o), // APK 1.12.0~
   };
 })();
+// 잠금화면 달력을 웹 화면이 그려요 (APK 1.12.0~, lockdraw.js) → 모양을 고쳐도 앱을 새로 깔 필요가 없어요
+const LOCKWEB_APK = !!HaruWidget && typeof LockDraw !== 'undefined' && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 11200;
 const LOCK_APK = !!ANDROID_APP && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 10900;
 const UPD_APK = !!HaruWidget && Number(ANDROID_APP[1]) * 10000 + Number(ANDROID_APP[2]) * 100 + Number(ANDROID_APP[3]) >= 11100;
 // 달력 위젯 배경 불투명도: 이 기기에만 저장해요 (PC 위젯 투명도와 따로)
@@ -2304,6 +2307,7 @@ async function openLockSheet() {
 }
 async function lockPreview() {
   if (!lockHasBg) { lockImg = ''; lockPrevPaint(); return; }
+  if (LOCKWEB_APK) { lockWebPreview(); return; }
   lockBusy = true; lockPrevPaint();
   try {
     const r = await HaruWidget.lockPreview({ width: Math.round(Math.min(720, 260 * (window.devicePixelRatio || 2))) });
@@ -2316,14 +2320,123 @@ function lockSave({ wait = 0, force = false } = {}) {
   clearTimeout(lockT);
   lockT = setTimeout(async () => {
     try {
+      // 새 앱: 켜져 있으면 설정만 저장하고 그림은 웹이 그려서 넘겨요
+      if (LOCKWEB_APK && lockCfg.on) {
+        await HaruWidget.lockSet({ json: JSON.stringify(lockCfg), apply: false });
+        const r = await lockWebRun(force);
+        if (r && r.err) toast(r.err);
+        else if (r && r.ok) { if (force) toast('잠금화면에 넣었어요'); return; }
+        if (r && r.err) return;
+      }
       const r = await HaruWidget.lockSet({ json: JSON.stringify(lockCfg), apply: true, force });
       if (r && r.err) toast(r.err);
       else if (force && lockCfg.on) toast('잠금화면에 넣었어요');
     } catch (_) { toast('저장하지 못했어요'); }
   }, wait);
   clearTimeout(lockPrevT);
-  lockPrevT = setTimeout(lockPreview, wait + 50);
+  lockPrevT = setTimeout(lockPreview, LOCKWEB_APK ? 0 : wait + 50); // 웹이 그리는 미리보기는 바로 바뀌어요
 }
+
+// ---- 잠금화면 달력: 웹이 그려서 앱에 넘겨요 (APK 1.12.0~) ----
+// 오늘부터 며칠치(앱이 정해요)를 미리 그려 두면, 앱이 닫혀 있어도 자정에 그날 그림으로 바꿔 끼워요.
+// 할 일 · 설정 · 배경화면이 바뀌었거나 그리는 코드가 새로 나오면 다시 그려요.
+let lockWebBusy = false;
+let lockWebAgain = 0; // 0 없음, 1 다시, 2 다시 + 바로 넣기
+let lockWebAssets = { bgId: '', bg: null, photos: {} };
+function lockCalData() {
+  try { if (widgetLast) { const o = JSON.parse(widgetLast); if (o && o.cal) return o.cal; } } catch (_) { /* 아래로 */ }
+  return state.data ? widgetPayload().cal : { ws: 0, hol: {}, ph: {}, t: [] };
+}
+async function lockWebLoad(k, cal, cfg, days) {
+  if (lockWebAssets.bgId !== k.bgId || !lockWebAssets.bg) {
+    const r = await HaruWidget.lockBgData();
+    const img = r && r.img ? await LockDraw.loadImg(r.img) : null;
+    if (!img) return null;
+    lockWebAssets = { bgId: k.bgId, bg: img, photos: {} };
+  }
+  if (cfg.photo !== false) {
+    const want = new Set();
+    for (const d of days) for (const g of LockDraw.gridDays(d, cal.ws)) if (cal.ph && cal.ph[g]) want.add(cal.ph[g]);
+    const need = [...want].filter((id) => !(id in lockWebAssets.photos));
+    if (need.length) {
+      let got = {};
+      try { got = JSON.parse(((await HaruWidget.lockPhotos({ ids: JSON.stringify(need) })) || {}).photos || '{}'); } catch (_) { got = {}; }
+      for (const id of need) lockWebAssets.photos[id] = got[id] ? await LockDraw.loadImg(got[id]) : null;
+    }
+  }
+  try { await Promise.all([document.fonts.load(`16px ${LockDraw.FONT}`), document.fonts.load(`bold 16px ${LockDraw.FONT}`)]); } catch (_) { /* 기본 글꼴로 */ }
+  return lockWebAssets;
+}
+// → { ok } 그렸거나 그릴 게 없음, { err } 못 넣음, null = 이 방법으로는 못 해요 (앱이 직접 그리게)
+async function lockWebRun(force = false) {
+  if (!LOCKWEB_APK || DEMO) return null;
+  if (lockWebBusy) { lockWebAgain = Math.max(lockWebAgain, force ? 2 : 1); return { ok: true }; }
+  lockWebBusy = true;
+  try {
+    for (let tries = 0; tries < 3; tries++) {
+      const k = await HaruWidget.lockKit({ ver: LockDraw.ver });
+      if (!k || !k.on) return { ok: true };
+      if (!k.hasBg || !k.key) return null;
+      const todo = (k.days || []).filter((d) => !(k.have || []).includes(d));
+      if (!todo.length) {
+        if (!force) return { ok: true };
+        const r = await HaruWidget.lockSet({ json: k.cfg, apply: true, force: true });
+        return r && r.err ? { err: r.err } : { ok: true };
+      }
+      todo.sort((a, b) => (a === k.today ? -1 : b === k.today ? 1 : a < b ? -1 : 1)); // 오늘 먼저 → 바로 잠금화면에
+      let cfg = { ...LOCK_DEF };
+      try { cfg = { ...LOCK_DEF, ...JSON.parse(k.cfg || '{}') }; } catch (_) { /* 기본값 */ }
+      const cal = lockCalData();
+      const a = await lockWebLoad(k, cal, cfg, todo);
+      if (!a) return null;
+      let stale = false;
+      for (let i = 0; i < todo.length; i++) {
+        const day = todo[i];
+        const cv = LockDraw.render({ w: k.w, h: k.h, pw: k.pw, dens: k.dens, bgImg: a.bg, photos: a.photos }, cfg, cal, day);
+        const data = cv.toDataURL('image/jpeg', 0.93).split(',')[1] || '';
+        cv.width = cv.height = 0;
+        const last = day === k.today || i === todo.length - 1;
+        const r = await HaruWidget.lockPut({ key: k.key, day, data, last, force: force && day === k.today });
+        if (r && r.err === 'stale') { stale = true; break; }
+        if (r && r.err && day === k.today) return { err: r.err };
+        await new Promise((ok) => setTimeout(ok, 30)); // 화면이 멈추지 않게 조금씩
+      }
+      if (!stale) return { ok: true };
+    }
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    lockWebBusy = false;
+    if (lockWebAgain) { const f = lockWebAgain === 2; lockWebAgain = 0; setTimeout(() => lockWebRun(f), 300); }
+  }
+}
+// 설정 화면 미리보기: 앱이 그리지 않고 여기서 바로 그려요 (슬라이더를 움직이면 바로 바뀌어요)
+let lockPrevSeq = 0;
+async function lockWebPreview() {
+  const seq = ++lockPrevSeq;
+  try {
+    const k = await HaruWidget.lockKit({ ver: LockDraw.ver, peek: true });
+    if (!k || !k.hasBg || !k.w) { lockImg = ''; lockPrevPaint(); return; }
+    const cal = lockCalData();
+    const a = await lockWebLoad(k, cal, lockCfg, [k.today]);
+    if (!a || seq !== lockPrevSeq) return;
+    const maxW = Math.min(720, 260 * (window.devicePixelRatio || 2));
+    const s = Math.min(1, maxW / k.pw);
+    const w = Math.max(1, Math.round(k.w * s)), h = Math.max(1, Math.round(k.h * s));
+    const pw = Math.max(1, Math.min(w, Math.round(k.pw * s)));
+    let cv = LockDraw.render({ w, h, pw, dens: k.dens * s, bgImg: a.bg, photos: a.photos }, lockCfg, cal, k.today);
+    if (pw < w) { // 태블릿: 세로 화면에 보이는 가운데만
+      const c2 = document.createElement('canvas');
+      c2.width = pw; c2.height = h;
+      c2.getContext('2d').drawImage(cv, (w - pw) / 2, 0, pw, h, 0, 0, pw, h);
+      cv = c2;
+    }
+    lockImg = cv.toDataURL('image/jpeg', 0.85);
+  } catch (_) { /* 그대로 */ }
+  if (seq === lockPrevSeq) lockPrevPaint();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LOCKWEB_APK && state.data) setTimeout(() => lockWebRun(), 1500); });
 function lockPickBg() {
   const inp = document.createElement('input');
   inp.type = 'file';
@@ -2459,7 +2572,7 @@ function syncWidget() {
     try { json = JSON.stringify(widgetPayload()); } catch (_) { return; }
     if (json === widgetLast) return;
     widgetLast = json;
-    HaruWidget.update({ json }).then(() => widgetPhotoSync(), () => { widgetLast = ''; });
+    HaruWidget.update({ json, lockWeb: LOCKWEB_APK }).then(() => { widgetPhotoSync(); lockWebRun(); }, () => { widgetLast = ''; });
   }, 500);
 }
 // 달력 위젯 사진: 위젯에 없는 사진만 잠깐 쓰는 주소로 넘겨서 받아 두게 해요 (예전 APK 는 그냥 넘어가요)
@@ -2485,6 +2598,7 @@ async function widgetPhotoSync() {
       const s = await HaruWidget.savePhotos({ items: JSON.stringify(items) });
       if (JSON.parse((s && s.ok) || '[]').length < part.length) allOk = false;
     }
+    if (list.length) lockWebRun(); // 새 사진이 들어왔으면 잠금화면 달력도 다시
     if (allOk) widgetPhKey = key; // 못 받은 게 있으면 다음에 다시 해 봐요
   } catch (_) {
     // 사진 기능이 없는 예전 APK 이거나 오프라인이에요
