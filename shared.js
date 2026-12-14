@@ -100,14 +100,49 @@ function weeklySeriesDates(start, until, days) {
   for (let d = start; d <= until && out.length < SERIES_MAX; d = addDays(d, 1)) if (set.has(parseYmd(d).getDay())) out.push(d);
   return out;
 }
+// ---------- 할 일 메모 (1.29.0~): 포스트잇처럼 서식 · 체크박스가 되는 메모 (notedoc.js) ----------
+// t.notes = 글자 (체크박스 줄은 ☐ / ☑ 로 시작 — 예전 앱 · 구글 캘린더 설명 · 검색용), t.notesDoc = 서식까지 담은 모양.
+// 예전 "체크리스트"(t.subtasks)는 메모 맨 아래 체크박스 줄로 보여 주고, 메모를 고치면 그쪽으로 옮겨요.
+function memoDocOf(t) {
+  if (typeof NoteDoc === 'undefined' || !t) return null;
+  let d = NoteDoc.docOf({ doc: t.notesDoc, text: t.notes || '' });
+  const subs = (t.subtasks || []).filter((s) => s && String(s.title || '').trim());
+  if (subs.length) {
+    if (NoteDoc.isEmpty(d)) d = [];
+    d = d.concat(subs.map((s) => (s.done ? { t: 'todo', c: 1, r: [{ x: String(s.title).trim() }] } : { t: 'todo', r: [{ x: String(s.title).trim() }] })));
+  }
+  return NoteDoc.clean(d);
+}
+function memoSet(t, doc) {
+  const d = NoteDoc.clean(doc);
+  if (NoteDoc.isEmpty(d)) { t.notes = ''; delete t.notesDoc; } else { t.notesDoc = d; t.notes = NoteDoc.plainOf(d).replace(/\s+$/, ''); }
+  t.subtasks = [];
+}
+// 메모 체크박스 개수 { done, total } (예전 체크리스트 포함)
+function memoChecks(t) {
+  let done = 0;
+  let total = 0;
+  for (const line of String((t && t.notes) || '').split('\n')) {
+    if (/^☑ ?/.test(line)) { done++; total++; } else if (/^☐ ?/.test(line)) total++;
+  }
+  for (const s of (t && t.subtasks) || []) { total++; if (s.done) done++; }
+  return { done, total };
+}
+// 반복으로 새로 만든 회차: 체크를 다 풀어요
+function memoUncheck(t) {
+  if (t.notes) t.notes = t.notes.replace(/^☑/gm, '☐');
+  if (Array.isArray(t.notesDoc)) t.notesDoc = t.notesDoc.map((b) => { const o = { ...b }; delete o.c; return o; });
+  if (Array.isArray(t.subtasks)) t.subtasks = t.subtasks.map((s) => ({ ...s, done: false }));
+  return t;
+}
 // base 를 dates 의 날마다 하나씩 복사해요 (기간 일정이면 같은 길이로)
 function seriesCopiesOn(base, dates, newId) {
   const span = base.endDate && base.endDate > base.dueDate ? diffDays(base.endDate, base.dueDate) : 0;
-  return dates.map((due) => ({ ...JSON.parse(JSON.stringify(base)), id: newId(), dueDate: due, endDate: span ? addDays(due, span) : null, done: false, doneAt: null, reminded: null, gcal: null, createdAt: Date.now(), repeat: 'none', seriesId: base.seriesId, seriesKind: base.seriesKind, timeSpent: 0, subtasks: (base.subtasks || []).map((s) => ({ ...s, done: false })) }));
+  return dates.map((due) => memoUncheck({ ...JSON.parse(JSON.stringify(base)), id: newId(), dueDate: due, endDate: span ? addDays(due, span) : null, done: false, doneAt: null, reminded: null, gcal: null, createdAt: Date.now(), repeat: 'none', seriesId: base.seriesId, seriesKind: base.seriesKind, timeSpent: 0 }));
 }
 // 반복 묶음 한꺼번에 고치기: 한 회차에서 바꾼 것을 같은 묶음의 다른 회차에도 똑같이 넣어요.
 // 날짜는 "옮긴 날 수"만큼 다 같이 옮기고, 완료 여부 · 기록 시간 · 구글 연결은 회차마다 그대로 둬요.
-const SERIES_EDIT_FIELDS = ['title', 'notes', 'dueTime', 'endTime', 'listId', 'priority', 'color', 'remind'];
+const SERIES_EDIT_FIELDS = ['title', 'notes', 'notesDoc', 'dueTime', 'endTime', 'listId', 'priority', 'color', 'remind'];
 const seriesSpan = (t) => (t.dueDate && t.endDate && t.endDate > t.dueDate ? diffDays(t.endDate, t.dueDate) : 0);
 const seriesSubsKey = (t) => JSON.stringify((t.subtasks || []).map((s) => [s.id, s.title]));
 function seriesSnap(t) {

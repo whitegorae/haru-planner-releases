@@ -468,20 +468,15 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 /* 아이폰은 16px 보다 작은 글자 칸을 누르면 화면을 확대해서, 입력칸은 16px 이상 */
 .m-ts-title { width: 100%; border: 0; background: transparent; resize: none; font-size: calc(21 * var(--u)); padding: 14px 2px 6px; line-height: 1.35; min-height: 52px; }
 .m-ts-notes { width: 100%; border: 0; background: transparent; resize: none; font-family: var(--font-sub); font-size: 16px; color: var(--text-2); padding: 2px 2px 8px; min-height: 48px; max-height: 40vh; line-height: 1.5; }
+/* 메모 편집기 (notedoc.js): 글자를 고르거나 메모를 쓰는 동안 위에 서식 막대 — 체크박스 켜고 끄기 */
+.m-ts-notes.nd { overflow-y: auto; color: var(--text); --nt3: var(--text-3); --nd-pl: 2px; --nd-pr: 2px; --nd-pt: 3px; --nd-check: var(--accent); }
+.m-memo-dock { margin: 0 -4px 6px; padding: 2px 4px; border-radius: 14px; background: var(--hover); }
+.m-memo-dock[hidden] { display: none; }
+.m-memo-dock .nd-bar.dock { gap: 0; }
 .m-ts-colors { display: flex; flex-wrap: wrap; gap: 9px; padding: 6px 0 10px; }
 .m-ts-foot { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .m-send { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
 .m-send .ic { stroke-width: 2.6; }
-/* 메모 아래 체크리스트 */
-.m-qc { display: flex; flex-direction: column; padding: 0 0 10px; }
-.m-qc-item { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 2px 0 3px; }
-.m-qc-text { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-family: var(--font-sub); font-size: 16px; color: var(--text); padding: 6px 0; }
-.m-qc-text::placeholder { color: var(--text-3); }
-.m-qc-item.done .m-qc-text { color: var(--text-3); text-decoration: line-through; }
-.m-qc-del { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); border-radius: 50%; }
-.m-qc-del .ic { width: 15px; height: 15px; }
-.m-qc-plus { width: 20px; height: 20px; flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); }
-.m-qc-plus .ic { width: 17px; height: 17px; }
 .m-subs { display: flex; flex-direction: column; gap: 4px; padding: 0 0 10px; }
 .m-sub { display: flex; align-items: center; gap: 10px; padding: 6px 2px; text-align: left; font-size: 15px; }
 .m-sub.on { color: var(--text-3); text-decoration: line-through; }

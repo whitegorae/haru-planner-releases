@@ -285,7 +285,7 @@ function toggleDone(id) {
       t.dueDate = next;
       t.endDate = span > 0 ? addDays(next, span) : null;
       t.reminded = null;
-      t.subtasks.forEach((s) => { s.done = false; });
+      memoUncheck(t); // 메모 체크박스 · 예전 체크리스트 체크를 풀어요
     });
     toast(`다음 반복: ${dateLabel(next)}`);
     return;
@@ -400,7 +400,8 @@ function head(title, sub = '', left = '', right = '') {
 function taskRow(t, { hideDate = false } = {}) {
   const list = listById(t.listId);
   const due = t.dueDate && !(hideDate && !t.dueTime && taskEnd(t) === t.dueDate) ? (hideDate && taskEnd(t) === t.dueDate ? (t.endTime ? `${timeLabel(t.dueTime)}–${timeLabel(t.endTime)}` : timeLabel(t.dueTime)) : dueLabel(t)) : '';
-  const subs = t.subtasks.length ? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length}` : '';
+  const chk = memoChecks(t); // 메모 체크박스 개수
+  const subs = chk.total ? `${chk.done}/${chk.total}` : '';
   return `<div class="m-task ${t.done ? 'done' : ''}" style="--c:${esc(taskColor(t))}" data-a="open-task" data-id="${t.id}">
     <button class="m-check p${t.priority} ${t.done ? 'on' : ''}" data-a="toggle" data-id="${t.id}" aria-label="완료">${icon('check')}</button>
     <div class="m-task-body">
@@ -691,6 +692,7 @@ function closeSheet(opts = {}) {
   const sh = sheets.pop();
   if (!sh) return;
   if (sh.onClose && !opts.silent) sh.onClose(opts);
+  if (sh.el.classList.contains('task')) tsMemoUnmount(); // 메모 편집기 정리 (서식 막대 · 이벤트)
   sh.wrap.classList.remove('in', 'kb-top');
   setTimeout(() => sh.wrap.remove(), 260);
 }
@@ -734,9 +736,8 @@ function taskSheetHTML() {
       <button class="${seriesEditOn(t) ? '' : 'on'}" data-a="ts-scope" data-all="0">이 날만</button>
       <button class="${seriesEditOn(t) ? 'on all' : ''}" data-a="ts-scope" data-all="1">반복 ${seriesOf(t).length}개 모두</button></div></div>` : ''}
     <textarea id="tsTitle" class="m-ts-title" rows="1" placeholder="무엇을 하고 싶으신가요?" enterkeyhint="${ts.mode === 'add' ? 'send' : 'done'}">${t ? esc(t.title) : esc(ts.title || '')}</textarea>
-    <textarea id="tsNotes" class="m-ts-notes" rows="2" placeholder="메모">${t ? esc(t.notes || '') : esc(ts.notes || '')}</textarea>
-    <div class="m-qc"><div id="mQcList">${mQcListHTML()}</div>
-      <div class="m-qc-item add"><span class="m-qc-plus">${icon('plus')}</span><input id="mQcNew" class="m-qc-text" placeholder="체크리스트 추가" enterkeyhint="done" autocomplete="off"></div></div>
+    <div class="m-memo-dock" hidden></div>
+    <div id="tsNotes" class="m-ts-notes m-memo"></div>
     ${t ? mAttHTML(t) : mAttDraftHTML()}
     <div class="m-ts-colors" ${ts.colorsOpen ? '' : 'hidden'}>
       <button class="m-sw list ${ts.color ? '' : 'on'}" style="--c:${esc(list.color)}" data-a="ts-color" data-v="">목록</button>
@@ -752,36 +753,40 @@ function taskSheetHTML() {
     </div>
   </div>`;
 }
-// ---------- 메모 아래 체크리스트 (하위 작업 subtasks 와 같은 데이터 · PC 와 같이 써요) ----------
-function mQcItems() {
+// ---------- 메모 칸 (1.29.0~): 포스트잇처럼 서식 막대에서 체크박스 켜고 끄기 (notedoc.js · PC 와 같은 데이터) ----------
+// 예전 체크리스트(subtasks)는 메모 아래 체크박스 줄로 보이고, 메모를 고치면 메모 쪽으로 옮겨져요
+let tsMemo = null;
+let tsMemoT = 0;
+function tsMemoUnmount() {
+  if (tsMemoT) { clearTimeout(tsMemoT); tsMemoT = 0; commit(); }
+  if (tsMemo) { tsMemo.destroy(); tsMemo = null; }
+}
+function tsMemoMount(root) {
+  tsMemoUnmount();
+  const box = root && $('#tsNotes', root);
+  const dock = root && $('.m-memo-dock', root);
   const ts = taskSheet;
-  if (!ts) return null;
-  if (ts.mode === 'edit') { const t = taskById(ts.id); return t ? t.subtasks : null; }
-  return ts.subs || (ts.subs = []);
-}
-function mQcListHTML() {
-  return (mQcItems() || []).map((s) => `<div class="m-qc-item${s.done ? ' done' : ''}">
-    <button class="m-check sm ${s.done ? 'on' : ''}" data-a="qc-toggle" data-sub="${s.id}" aria-label="${s.done ? '체크 풀기' : '체크'}">${icon('check')}</button>
-    <input class="m-qc-text" data-qc="${s.id}" value="${esc(s.title)}" enterkeyhint="next" autocomplete="off">
-    <button class="m-qc-del" data-a="qc-del" data-sub="${s.id}" aria-label="지우기">${icon('x')}</button></div>`).join('');
-}
-// 목록만 다시 그려요 (추가 칸은 그대로라 키보드가 안 내려가요). focus: 그 항목 id
-function mQcRender(focus) {
-  const box = $('#mQcList');
-  if (!box) return;
-  box.innerHTML = mQcListHTML();
-  const el = focus && box.querySelector(`[data-qc="${focus}"]`);
-  if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-}
-function mQcChanged() { if (taskSheet && taskSheet.mode === 'edit') commit(); }
-function mQcRemove(id, focusPrev) {
-  const items = mQcItems();
-  const i = items ? items.findIndex((x) => x.id === id) : -1;
-  if (i < 0) return;
-  items.splice(i, 1);
-  mQcRender(focusPrev && i > 0 ? items[i - 1].id : null);
-  if (focusPrev && i === 0) { const n = $('#mQcNew'); if (n) n.focus(); }
-  mQcChanged();
+  if (!box || !ts || typeof NoteDoc === 'undefined') return;
+  const id = ts.mode === 'edit' ? ts.id : null;
+  tsMemo = NoteDoc.editor(box, {
+    placeholder: '메모',
+    base: () => 16,
+    dock,
+    onChange: (doc) => {
+      if (!id) { if (taskSheet) taskSheet.memo = doc; return; }
+      const t = taskById(id);
+      if (!t) return;
+      memoSet(t, doc);
+      save();
+      clearTimeout(tsMemoT);
+      tsMemoT = setTimeout(() => { tsMemoT = 0; commit(); }, 600); // 목록의 체크 개수도 고쳐요
+    },
+  });
+  const t = id ? taskById(id) : null;
+  tsMemo.set(t ? memoDocOf(t) : ts.memo || [{ t: 'p', r: [] }]);
+  // 서식 막대는 메모를 쓰는 동안만 보여요
+  box.addEventListener('focus', () => { if (dock) dock.hidden = false; });
+  box.addEventListener('blur', () => setTimeout(() => { if (dock && document.activeElement !== box) dock.hidden = true; }, 150));
 }
 function openTaskSheet(mode, opts = {}) {
   if (!canEdit()) return;
@@ -798,10 +803,12 @@ function openTaskSheet(mode, opts = {}) {
     onMount: (el) => {
       const ti = $('#tsTitle', el);
       autoGrow(ti);
-      autoGrow($('#tsNotes', el));
+      tsMemoMount(el);
       if (mode === 'add') setTimeout(() => ti.focus(), 60);
     },
     onClose: ({ discard } = {}) => { // 바깥을 누르거나 내려서 닫아도 적어 둔 건 저장돼요
+      if (tsMemo && taskSheet && taskSheet.mode === 'add') taskSheet.memo = tsMemo.get();
+      tsMemoUnmount();
       const ts = taskSheet;
       taskSheet = null;
       if (!ts) return;
@@ -937,11 +944,11 @@ function refreshTaskSheet() {
   const sh = sheets.find((s) => s.el.classList.contains('task'));
   if (!sh || !taskSheet) return;
   const ti = $('#tsTitle', sh.el);
-  const no = $('#tsNotes', sh.el);
-  if (taskSheet.mode === 'add') { taskSheet.title = ti ? ti.value : taskSheet.title; taskSheet.notes = no ? no.value : taskSheet.notes; }
+  if (taskSheet.mode === 'add') { taskSheet.title = ti ? ti.value : taskSheet.title; if (tsMemo) taskSheet.memo = tsMemo.get(); }
+  tsMemoUnmount();
   rerenderSheet(sh, taskSheetHTML());
   autoGrow($('#tsTitle', sh.el));
-  autoGrow($('#tsNotes', sh.el));
+  tsMemoMount(sh.el);
 }
 // 수정 중인 할 일에 바로 반영
 function applyEdit() {
@@ -972,13 +979,10 @@ function saveNewTask(ts) {
   const el = $('#tsTitle');
   const title = (el ? el.value : ts.title || '').trim();
   if (!title) return false;
-  const notes = ($('#tsNotes') ? $('#tsNotes').value : ts.notes || '').replace(/\s+$/, '');
+  const memo = {};
+  memoSet(memo, (tsMemo && taskSheet === ts ? tsMemo.get() : ts.memo) || []);
   const d = ts.d;
-  // 체크리스트 (추가 칸에 적다 만 것도 넣어요)
-  const subtasks = (ts.subs || []).filter((s) => s.title.trim()).map((s) => ({ ...s, title: s.title.trim() }));
-  const pend = $('#mQcNew') ? $('#mQcNew').value.trim() : '';
-  if (pend) subtasks.push({ id: uid(), title: pend, done: false });
-  const t = addTask({ title, notes, subtasks, listId: d.listId, color: ts.color, priority: d.priority, dueDate: d.date, endDate: d.endDate, dueTime: d.time, endTime: d.endTime, remind: d.date ? d.remind : null, repeat: d.date ? d.repeat : 'none', wdays: d.wdays, until: d.until });
+  const t = addTask({ title, notes: memo.notes || '', ...(memo.notesDoc ? { notesDoc: memo.notesDoc } : {}), listId: d.listId, color: ts.color, priority: d.priority, dueDate: d.date, endDate: d.endDate, dueTime: d.time, endTime: d.endTime, remind: d.date ? d.remind : null, repeat: d.date ? d.repeat : 'none', wdays: d.wdays, until: d.until });
   toast(`"${title}" 추가했어요`);
   if (t && ts.files && ts.files.length) Attach.add(t.id, ts.files); // 골라 둔 첨부파일
   return true;
@@ -1266,13 +1270,6 @@ document.addEventListener('click', (e) => {
     case 'att-del': mAttRemove(el.dataset.att); break;
     case 'att-cancel': Attach.cancel(el.dataset.job); break;
     case 'att-retry': Attach.retry(el.dataset.job); break;
-    case 'qc-toggle': {
-      const items = mQcItems();
-      const s = items && items.find((x) => x.id === el.dataset.sub);
-      if (s) { s.done = !s.done; mQcRender(); mQcChanged(); }
-      break;
-    }
-    case 'qc-del': mQcRemove(el.dataset.sub); break;
     case 'ts-scope': { // 고칠 범위: 이 날만 / 반복 묶음 모두
       const t0 = taskById(taskSheet && taskSheet.id);
       if (!t0) break;
@@ -1342,17 +1339,11 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   const t = e.target;
-  if (t.dataset && t.dataset.qc) { // 체크리스트 항목 글자 고치기
-    const items = mQcItems();
-    const s = items && items.find((x) => x.id === t.dataset.qc);
-    if (s) { s.title = t.value; if (taskSheet.mode === 'edit') save(); }
-    return;
-  }
-  if (t.id === 'tsTitle' || t.id === 'tsNotes') {
+  if (t.id === 'tsTitle') {
     autoGrow(t);
     if (taskSheet && taskSheet.mode === 'edit') {
       const task = taskById(taskSheet.id);
-      if (task) { if (t.id === 'tsTitle') task.title = t.value.replace(/\n/g, ' '); else task.notes = t.value; save(); }
+      if (task) { task.title = t.value.replace(/\n/g, ' '); save(); }
     }
   }
 });
@@ -1373,31 +1364,8 @@ document.addEventListener('change', (e) => {
   if (t.id === 'dpRepeat') { dateDraft.repeat = t.value; refreshDateSheet(); }
   if (t.id === 'dpUntil' && t.value) { dateDraft.until = t.value < dateDraft.date ? dateDraft.date : t.value; refreshDateSheet(); }
 });
-// 한글 자판은 글자를 조합하는 중에 Enter 를 누르면 keydown 을 건너뛸 때가 있어서 keyup 에서도 한 번 더 봐요
-document.addEventListener('keyup', (e) => {
-  const qt = e.target;
-  if (qt.id !== 'mQcNew' || e.key !== 'Enter' || !qt.value.trim()) return;
-  const items = mQcItems();
-  if (items) { items.push({ id: uid(), title: qt.value.trim(), done: false }); qt.value = ''; mQcRender(); mQcChanged(); }
-});
 document.addEventListener('keydown', (e) => {
-  const qt = e.target;
-  if (qt.id === 'mQcNew' || (qt.dataset && qt.dataset.qc)) { // 체크리스트: Enter = 추가 / 다음 칸, 빈 칸에서 지우기 = 빼기
-    if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      if (qt.id === 'mQcNew') {
-        const v = qt.value.trim();
-        const items = mQcItems();
-        if (v && items) { items.push({ id: uid(), title: v, done: false }); qt.value = ''; mQcRender(); mQcChanged(); }
-        return;
-      }
-      const next = qt.closest('.m-qc-item').nextElementSibling;
-      const inp = next ? next.querySelector('input') : $('#mQcNew');
-      if (inp) inp.focus();
-      return;
-    }
-    if (e.key === 'Backspace' && !qt.value && qt.dataset.qc) { e.preventDefault(); mQcRemove(qt.dataset.qc, true); return; }
-  }
+  if (e.target && e.target.closest && e.target.closest('.m-memo') && (e.key !== 'Escape' || e.defaultPrevented)) return; // 메모 칸 키는 편집기가 처리해요
   if (e.key === 'Enter' && !e.isComposing && e.target.id === 'tsTitle') {
     e.preventDefault();
     if (taskSheet && taskSheet.mode === 'add') { if (saveNewTask(taskSheet)) { closeSheet({ silent: true }); taskSheet = null; } } else closeSheet();
