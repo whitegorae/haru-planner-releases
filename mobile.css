@@ -323,8 +323,8 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 .m-dd .m-dd-l { padding-right: calc(28 * var(--u)); }
 .m-dd.done .m-dd-l, .m-dd.done .m-dd-t { opacity: .55; }
 .m-dd.done .m-dd-t { text-decoration: line-through; }
-/* 가로 태블릿: 디데이 양옆에 포스트잇 */
-.m-dd-wrap { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 2.2fr) minmax(150px, 1fr); gap: calc(14 * var(--u)); align-items: start; }
+/* 가로 태블릿: 디데이 왼쪽에 포스트잇 */
+.m-dd-wrap { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(0, 2.6fr); gap: calc(14 * var(--u)); align-items: start; }
 .m-dd-notes { display: flex; flex-direction: column; gap: calc(12 * var(--u)); }
 .m-dd-note { min-height: calc(96 * var(--u)); }
 .m-dd-note-add { display: flex; align-items: center; justify-content: center; gap: 6px; height: 46px; border-radius: 18px; border: 2px dashed var(--border); color: var(--text-3); font-family: var(--font-sub); font-size: 15px; }

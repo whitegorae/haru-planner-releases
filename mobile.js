@@ -621,7 +621,7 @@ function viewDday() {
   const side = (arr) => `<aside class="m-dd-notes">${arr.map((n) => MNotes.cardHTML(n, { noWhen: true, cls: 'm-dd-note' })).join('')}
     <button class="m-dd-note-add" data-a="dd-note-new">${icon('plus')}<span>포스트잇</span></button></aside>`;
   return `${head('디데이', '기다리는 날까지 며칠 남았는지')}
-    <div class="m-dd-wrap">${side(notes.filter((_, i) => i % 2 === 0))}${list}${side(notes.filter((_, i) => i % 2 === 1))}</div>
+    <div class="m-dd-wrap">${side(notes)}${list}</div>
     <div class="m-bottom-space"></div>`;
 }
 
