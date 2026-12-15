@@ -227,16 +227,22 @@
       if (big.length) opt.toast(`파일 하나는 5GB까지 넣을 수 있어요 · "${big[0].name}" ${fmtSize(big[0].size)}`);
       items = items.filter((f) => Number(f.size) <= MAX);
       if (!items.length) return 0;
-      let t;
-      try { t = await token(true, true); } catch (e) { opt.toast(e.message || String(e)); return 0; }
-      const busy = [...jobs.values()].filter((j) => j.state === 'up' || j.state === 'wait').reduce((s, j) => s + (j.size - (j.sent || 0)), 0);
-      const need = items.reduce((s, f) => s + Number(f.size), 0) + busy;
-      if (t.free != null && need > t.free) { opt.toast(`구글 드라이브 공간이 모자라요 · 남은 공간 ${fmtSize(t.free)}`); return 0; }
+      // 못 올리면 그냥 버리지 않고 "못 올렸어요" 줄로 남겨요 (이유 · 다시 올리기 버튼이 보여요)
+      let err = '';
+      let t = null;
+      try { t = await token(true, true); } catch (e) { err = e.message || String(e); }
+      if (t) {
+        const busy = [...jobs.values()].filter((j) => j.state === 'up' || j.state === 'wait').reduce((s, j) => s + (j.size - (j.sent || 0)), 0);
+        const need = items.reduce((s, f) => s + Number(f.size), 0) + busy;
+        if (t.free != null && need > t.free) err = `구글 드라이브 공간이 모자라요 · 남은 공간 ${fmtSize(t.free)}`;
+      }
+      if (err) opt.toast(`파일을 올리지 못했어요 · ${err}`);
       for (const f of items) {
         const id = opt.newId();
-        jobs.set(id, { id, taskId, name: f.name, size: Number(f.size) || 0, type: f.type || '', src: f, sent: 0, state: 'wait' });
+        jobs.set(id, { id, taskId, name: f.name, size: Number(f.size) || 0, type: f.type || '', src: f, sent: 0, state: err ? 'err' : 'wait', err });
       }
       tick(true);
+      if (err) return 0;
       pump();
       return items.length;
     }
