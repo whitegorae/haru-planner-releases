@@ -38,6 +38,9 @@ const Cloud = (() => {
   let onRemote = () => {};
   const synced = new Map(); // "kind:id" → 서버에 있다고 알고 있는 내용 (키 정렬한 JSON)
   const ver = new Map(); // "kind:id" → 버전(ms)
+  // 지금 올리는 중인 내용 ("kind:id" → 내용). 올리기 응답보다 실시간 메아리가 먼저 오면 남의 변경으로 착각해서
+  // 올리는 사이에 더 적은 글자를 되돌려 버렸어요 (메모장에서 쓰다 보면 글씨가 사라지던 문제, 1.29.3)
+  const inflight = new Map();
   const sidOf = new Map(); // "task:<할 일 id>" → events.id (서버 번호)
   const keyOfSid = new Map(); // events.id → "task:<할 일 id>"
   const noCid = new Set(); // client_id 없이 다른 곳에서 만든 events 줄
@@ -371,6 +374,7 @@ const Cloud = (() => {
     const obj = strip(r.data);
     const s = stable(obj);
     if (synced.get(k) === s) return false; // 이미 알고 있는 내용
+    if (inflight.has(k) && inflight.get(k).some((x) => x.s === s || x.v === v)) return false; // 내가 지금 올리는 것의 메아리
     const known = ver.get(k) || 0;
     if (known > v) return false; // 이 PC에 더 새로운 변경이 있어요
     if (known && known === v && localStr(getData(), k) !== synced.get(k)) return false; // 내가 올린 것의 메아리 + 그 뒤 또 고침
@@ -451,6 +455,7 @@ const Cloud = (() => {
     return pushing;
   }
   async function doPush() {
+    let mine = [];
     try {
       const now = entities(getData());
       const tasks = [];
@@ -471,6 +476,8 @@ const Cloud = (() => {
       for (const k of synced.keys()) if (!now.has(k)) (k.startsWith('task:') ? delTasks : delMetas).push(k);
       if (!tasks.length && !metas.length && !delTasks.length && !delMetas.length) { setStatus('online'); return; }
       setStatus('syncing');
+      for (const u of [...tasks, ...metas]) { if (!inflight.has(u.k)) inflight.set(u.k, []); inflight.get(u.k).push({ s: u.s, v: u.v }); }
+      mine = [...tasks, ...metas];
 
       // 다른 곳에서 client_id 없이 만든 events 줄은 id로 고쳐요 (그러면서 client_id 를 붙여요)
       const byId = tasks.filter((u) => noCid.has(u.k) && sidOf.has(u.k));
@@ -534,6 +541,12 @@ const Cloud = (() => {
         : '저장하지 못한 변경이 있어요. 연결되면 자동으로 올려요.');
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => push(), 5000);
+    } finally {
+      // 응답이 온 뒤 늦게 도착하는 메아리는 synced · ver 로 걸러져요
+      for (const u of mine) {
+        const a = (inflight.get(u.k) || []).filter((x) => x.v !== u.v);
+        if (a.length) inflight.set(u.k, a); else inflight.delete(u.k);
+      }
     }
   }
 

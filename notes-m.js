@@ -229,7 +229,8 @@ const MNotes = (() => {
     const E = ed.editor;
     if (!E) return;
     const typing = E.focused() && Date.now() - (ed.typedAt || 0) < 1500;
-    if (saveT || typing || E.composing()) return;
+    const stale = E.focused() && ed.typedAt && (Number(n.updatedAt) || 0) < ed.typedAt; // 내가 마지막에 적은 것보다 옛 내용
+    if (saveT || typing || stale || E.composing()) return;
     const d = NoteDoc.docOf(n);
     if (!E.same(d)) E.set(d, true);
   }
