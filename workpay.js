@@ -5,28 +5,36 @@
  *  - 근무지(jobs): { id, name, color, wage, weekly, fivePlus, deduct: 'none'|'tax33'|'ins', ins: { pension, health, employ },
  *                     payDay: 0(안 정함) | 1~30 | 31(말일), payTerm: 'prev' | 'cut' | 'this' }
  *  - 근무(shifts): { id, jobId, date 'YYYY-MM-DD', start 'HH:MM', end 'HH:MM', breakMin, memo }
- * 2026년 기준 (바뀌면 RATES 만 고치면 돼요)
- *  - 최저시급 10,320원
+ * 해마다 바뀌는 숫자는 YEARS 에 한 줄씩 추가하면 돼요 (일한 날의 연도로 계산해요)
+ *  - 시급이 어느 해의 최저시급과 같으면, 다음 해에 일한 날은 그 해의 최저시급으로 계산해요 (minWage 참고)
+ *  - 공제율은 일한 기간의 가운데 날이 있는 해의 것을 써요 (12월에 일하고 1월에 받으면 12월 기준)
  *  - 주휴수당: 한 주(7일)에 15시간 이상 일하면 (주 근무시간 ÷ 40) × 8시간 × 시급 (40시간 넘으면 8시간)
  *    → 그 주가 끝나는 날이 있는 달에 넣어요
  *  - 월급날(payDay)을 정하면 그날 받을 돈을 계산해요. 어떤 날들 일한 돈인지는 payTerm:
  *    prev = 지난달 1일~말일 · cut = 지난달 월급날~이번 달 월급날 전날 · this = 이번 달 1일~말일
  *  - 5인 이상 사업장: 밤 10시~아침 6시는 50% 더 (야간), 하루 8시간 · 주 40시간 넘는 시간도 50% 더 (연장)
  *  - 3.3%: 소득세 3% + 지방소득세 (소득세의 10%)
- *  - 4대보험 근로자 부담: 국민연금 4.75% · 건강보험 3.595% · 장기요양 = 건강보험료의 13.14% · 고용보험 0.9%
+ *  - 4대보험은 근로자 부담분만: 국민연금 · 건강보험 · 장기요양 (건강보험료의 몇 %) · 고용보험 (실업급여)
  *    (근로소득세는 넣지 않았어요: 간이세액표라 월급 · 가족 수마다 달라요)
  * ========================================================================= */
 const WorkPay = (() => {
   const RATES = {
-    year: 2026,
-    minWage: 10320,
     weeklyMinHours: 15,
     incomeTax: 0.03, // 3.3% 중 소득세
     localTax: 0.1, // 소득세의 10% (지방소득세)
-    pension: 0.0475,
-    health: 0.03595,
-    care: 0.1314, // 건강보험료의 13.14%
-    employ: 0.009,
+  };
+  const YEARS = [
+    { year: 2026, minWage: 10320, pension: 0.0475, health: 0.03595, care: 0.1314, employ: 0.009 },
+    // 최저임금 고시 제2026-60호 · 국민연금법 부칙(10%) · 건강보험 7.19% 동결 · 장기요양 13.90% · 고용보험 실업급여 2.0% (2026-12-29 국무회의)
+    { year: 2027, minWage: 10700, pension: 0.05, health: 0.03595, care: 0.139, employ: 0.01 },
+  ];
+  // 그 해의 기준 (표에 없는 해는 가장 가까운 해). d = 'YYYY…' 또는 연도
+  const rates = (d) => { const y = Number(String(d).slice(0, 4)); return [...YEARS].reverse().find((r) => r.year <= y) || YEARS[0]; };
+  // 그날 일한 시급: 지난 최저시급으로 적어 둔 근무지는 새해부터 오른 최저시급으로
+  const wageOn = (job, d) => {
+    const w = Math.max(0, Number(job.wage) || 0);
+    const r = rates(d);
+    return YEARS.some((x) => x.year < r.year && x.minWage === w) ? r.minWage : w;
   };
   const DAY = 1440;
   // 밤 10시~아침 6시 (자정을 넘는 근무도 계산하려고 이틀 치 구간)
@@ -39,7 +47,7 @@ const WorkPay = (() => {
     const mm = Number(m[2]);
     return h > 24 || mm > 59 ? null : h * 60 + mm;
   };
-  const floor10 = (x) => Math.floor(x / 10) * 10; // 보험료 · 세금은 10원 아래를 버려요
+  const floor10 = (x) => Math.floor((x + 1e-6) / 10) * 10; // 보험료 · 세금은 10원 아래를 버려요
   const won = (x) => Math.round(x);
 
   // 'YYYY-MM-DD' ↔ 날짜 번호 (UTC 로 계산해서 시간대와 상관없어요)
@@ -91,15 +99,15 @@ const WorkPay = (() => {
     return { start: s, end: e, raw, brk, paid, night: Math.min(night, paid) };
   }
 
-  function deductions(job, gross) {
+  function deductions(job, gross, R) {
     const d = {};
     if (job.deduct === 'tax33') {
       d.incomeTax = floor10(gross * RATES.incomeTax);
       d.localTax = floor10(d.incomeTax * RATES.localTax);
     } else if (job.deduct === 'ins') {
-      if (job.ins.pension) d.pension = floor10(gross * RATES.pension);
-      if (job.ins.health) { d.health = floor10(gross * RATES.health); d.care = floor10(d.health * RATES.care); }
-      if (job.ins.employ) d.employ = floor10(gross * RATES.employ);
+      if (job.ins.pension) d.pension = floor10(gross * R.pension);
+      if (job.ins.health) { d.health = floor10(gross * R.health); d.care = floor10(d.health * R.care); }
+      if (job.ins.employ) d.employ = floor10(gross * R.employ);
     }
     return d;
   }
@@ -120,7 +128,9 @@ const WorkPay = (() => {
       const to = wkStart(last) + 6;
       const mine = (shiftsIn || []).filter((x) => x.jobId === job.id && x.date && dayNum(x.date) >= from && dayNum(x.date) <= to)
         .map((x) => ({ sh: x, n: dayNum(x.date), sp: span(x) })).filter((x) => x.sp);
-      const r = { job, from: pd.from, to: pd.to, pay: pd.pay, days: 0, shifts: 0, paidMin: 0, nightMin: 0, otMin: 0, base: 0, weekly: 0, night: 0, overtime: 0, weeks: [] };
+      const r = { job, from: pd.from, to: pd.to, pay: pd.pay, days: 0, shifts: 0, paidMin: 0, nightMin: 0, otMin: 0, base: 0, weekly: 0, night: 0, overtime: 0, weeks: [], wages: [], year: rates(numDay(Math.floor((first + last) / 2))).year };
+      const by = new Map(); // 시급마다 몇 분인지 (새해가 끼면 시급이 둘일 수 있어요)
+      const at = (n) => { const w = wageOn(job, numDay(n)); if (!by.has(w)) by.set(w, { paid: 0, night: 0, ot: 0 }); return by.get(w); };
       const inMonth = (n) => n >= first && n <= last;
       // 하루 단위: 기본급 · 야간 · 하루 8시간 넘는 연장
       const byDay = new Map();
@@ -129,7 +139,7 @@ const WorkPay = (() => {
         byDay.get(x.n).push(x);
       }
       const dayOt = new Map();
-      for (const [n, list] of byDay) {
+      for (const [n, list] of [...byDay].sort((a, b) => a[0] - b[0])) {
         const paid = list.reduce((a, x) => a + x.sp.paid, 0);
         const ot = job.fivePlus ? Math.max(0, paid - 480) : 0;
         dayOt.set(n, ot);
@@ -139,7 +149,8 @@ const WorkPay = (() => {
         r.shifts += list.length;
         r.paidMin += paid;
         const night = list.reduce((a, x) => a + x.sp.night, 0);
-        if (job.fivePlus) { r.nightMin += night; r.otMin += ot; }
+        at(n).paid += paid;
+        if (job.fivePlus) { r.nightMin += night; r.otMin += ot; at(n).night += night; at(n).ot += ot; }
       }
       // 주 단위: 주휴수당 · 주 40시간 넘는 연장 (그 주가 끝나는 날이 이 달이면 이 달에 넣어요)
       for (let w = from; w <= to; w += 7) {
@@ -154,15 +165,18 @@ const WorkPay = (() => {
         const counted = inMonth(we);
         r.weeks.push({ start: numDay(w), end: numDay(we), paidMin: paid, weeklyHours, weekOtMin: weekOt, counted });
         if (!counted) continue;
-        r.weekly += weeklyHours * job.wage;
+        r.weekly += weeklyHours * wageOn(job, numDay(we));
         r.otMin += weekOt;
+        if (weekOt) at(we).ot += weekOt;
       }
-      r.base = won((r.paidMin / 60) * job.wage);
+      const pay = (k) => won([...by].reduce((a, [w, m]) => a + (m[k] / 60) * w, 0) * (k === 'paid' ? 1 : 0.5));
+      r.wages = [...by].filter(([, m]) => m.paid).map(([w]) => w);
+      r.base = pay('paid');
       r.weekly = won(r.weekly);
-      r.night = won((r.nightMin / 60) * job.wage * 0.5);
-      r.overtime = won((r.otMin / 60) * job.wage * 0.5);
+      r.night = pay('night');
+      r.overtime = pay('ot');
       r.gross = r.base + r.weekly + r.night + r.overtime;
-      r.ded = deductions(job, r.gross);
+      r.ded = deductions(job, r.gross, rates(r.year));
       r.dedTotal = Object.values(r.ded).reduce((a, v) => a + v, 0);
       r.net = r.gross - r.dedTotal;
       out.push(r);
@@ -207,11 +221,27 @@ const WorkPay = (() => {
     ['this', '이번 달 1일 ~ 말일'],
   ];
 
-  const DED_LABEL = { incomeTax: '소득세 (3%)', localTax: '지방소득세 (0.3%)', pension: '국민연금 (4.75%)', health: '건강보험 (3.595%)', care: '장기요양보험', employ: '고용보험 (0.9%)' };
+  const pct = (x) => `${Number((x * 100).toFixed(4))}%`;
+  const dedLabel = (k, year) => {
+    const R = rates(year);
+    return { incomeTax: '소득세 (3%)', localTax: '지방소득세 (0.3%)', pension: `국민연금 (${pct(R.pension)})`, health: `건강보험 (${pct(R.health)})`, care: '장기요양보험', employ: `고용보험 (${pct(R.employ)})` }[k];
+  };
+  // 이 결과가 몇 년 기준인지: "2026" 또는 "2026 · 2027"
+  function yearText(res) {
+    const act = res.jobs.filter((r) => r.gross > 0);
+    const ys = [...new Set(act.map((r) => r.year))].sort();
+    return ys.length ? ys.join(' · ') : String(rates(res.ym).year);
+  }
+  const wageText = (r) => (r.wages.length ? r.wages : [wageOn(r.job, r.from)]).map(moneyText).join(' → ');
+  // 근무지 설정의 최저시급 안내 (d = 오늘)
+  function minWageText() {
+    const [a, b] = YEARS.slice(-2);
+    return `최저시급은 ${a.year}년 ${moneyText(a.minWage)}, ${b.year}년 ${moneyText(b.minWage)}이에요. ${moneyText(a.minWage)}으로 두면 ${b.year}년 근무부터 ${moneyText(b.minWage)}으로 계산해요`;
+  }
   const hoursText = (min) => { const h = Math.floor(min / 60); const mm = min % 60; return mm ? `${h}시간 ${mm}분` : `${h}시간`; };
   const moneyText = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 
-  return { RATES, DED_LABEL, toMin, span, normalizeJob, period, month, received, upcoming, rangeText, rangeOf, payDate, mdText, payDayText, termOptions, deductions, hoursText, moneyText };
+  return { YEARS, rates, wageOn, pct, dedLabel, yearText, wageText, minWageText, toMin, span, normalizeJob, period, month, received, upcoming, rangeText, rangeOf, payDate, mdText, payDayText, termOptions, deductions, hoursText, moneyText };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = WorkPay;

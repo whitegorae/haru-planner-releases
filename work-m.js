@@ -20,7 +20,7 @@ const MWork = (() => {
   const short = (t) => { const [h, m] = String(t || '').split(':').map(Number); return m ? `${h}:${String(m).padStart(2, '0')}` : `${h}`; };
   const timeText = (t) => String(t || '').replace(/^0(\d):/, '$1:');
   const moveMonth = (n) => { const d = parseYmd(`${month}-01`); d.setMonth(d.getMonth() + n); month = ymd(d).slice(0, 7); sel = month === todayStr().slice(0, 7) ? todayStr() : `${month}-01`; };
-  const jobTags = (j) => [`시급 ${money(j.wage)}`, j.weekly ? '주휴' : '', j.fivePlus ? '5인 이상' : '', j.deduct === 'tax33' ? '3.3%' : j.deduct === 'ins' ? '4대보험' : '', j.payDay ? `월급날 ${WorkPay.payDayText(j.payDay)}` : ''].filter(Boolean).join(' · ');
+  const jobTags = (j) => [`시급 ${money(WorkPay.wageOn(j, todayStr()))}`, j.weekly ? '주휴' : '', j.fivePlus ? '5인 이상' : '', j.deduct === 'tax33' ? '3.3%' : j.deduct === 'ins' ? '4대보험' : '', j.payDay ? `월급날 ${WorkPay.payDayText(j.payDay)}` : ''].filter(Boolean).join(' · ');
 
   // ---------- 자주 쓰는 시간 (근무지마다 job.presets · PC 와 같이 써요) ----------
   const presetsOf = (j) => (j && Array.isArray(j.presets) ? j.presets : []);
@@ -109,12 +109,12 @@ const MWork = (() => {
       const ded = Object.entries(r.ded).filter(([, v]) => v > 0);
       return `<div class="mw-job-sum"><div class="mw-js-h"><i style="--c:${esc(j.color)}"></i><span>${esc(j.name)}</span><b>${money(r.net)}</b></div>
         ${r.pay ? line('일한 기간', `<small>${range(r)}</small>`) + (payOn ? '' : line('월급날', WorkPay.mdText(r.pay))) : ''}
-        ${line(`기본급 <small>${hours(r.paidMin)}</small>`, money(r.base))}
+        ${line(`기본급 <small>${hours(r.paidMin)} × ${WorkPay.wageText(r)}</small>`, money(r.base))}
         ${j.weekly ? line('주휴수당', r.weekly ? money(r.weekly) : '<small>주 15시간 이상부터</small>') : ''}
         ${j.fivePlus ? line(`야간 수당 <small>${hours(r.nightMin)}</small>`, money(r.night)) : ''}
         ${j.fivePlus ? line(`연장 수당 <small>${hours(r.otMin)}</small>`, money(r.overtime)) : ''}
         ${line('세전 합계', money(r.gross), 'sub')}
-        ${ded.map(([k, v]) => line(WorkPay.DED_LABEL[k], `- ${money(v)}`, 'minus')).join('')}
+        ${ded.map(([k, v]) => line(WorkPay.dedLabel(k, r.year), `- ${money(v)}`, 'minus')).join('')}
         ${line('실수령 예상', money(r.net), 'net')}</div>`;
     }).join('');
     // 보고 있는 달에 일한 돈 (다음 달 월급날에 받아요)
@@ -143,7 +143,7 @@ const MWork = (() => {
       </div>
       <div class="m-card-h mw-jobs-h"><span>근무지</span><button data-mw="job-add">${icon('plus')}근무지 추가</button></div>
       <div class="m-card">${jobs().map((j) => `<button class="mw-job" data-mw="job-edit" data-id="${esc(j.id)}"><i style="--c:${esc(j.color)}"></i><span><b>${esc(j.name)}</b><small>${esc(jobTags(WorkPay.normalizeJob(j)))}</small></span>${icon('chevR')}</button>`).join('') || '<p class="m-day-empty">예: 카페, 편의점처럼 일하는 곳을 추가하면 시급과 공제 방식을 정할 수 있어요</p>'}</div>
-      <p class="m-foot">${WorkPay.RATES.year}년 기준 예상 금액이에요. 주휴수당은 한 주에 15시간 이상 일하면 붙고, 그 주의 마지막 날이 들어 있는 월급에 넣어요. 4대보험은 근로자 몫만, 근로소득세는 빠져 있어요.</p>
+      <p class="m-foot">${WorkPay.yearText(res)}년 기준 예상 금액이에요. 주휴수당은 한 주에 15시간 이상 일하면 붙고, 그 주의 마지막 날이 들어 있는 월급에 넣어요. 4대보험은 근로자 몫만, 근로소득세는 빠져 있어요.</p>
       <div class="m-bottom-space"></div>`;
   }
 
@@ -152,7 +152,7 @@ const MWork = (() => {
     const x = draft.v;
     const j = jobById(x.jobId);
     const sp = WorkPay.span(x);
-    const pv = j && sp && sp.paid > 0 ? `${sp.end > 1440 ? '다음 날까지 · ' : ''}<b>${hours(sp.paid)}</b> 근무 · 기본급 약 <b>${money(Math.round((sp.paid / 60) * (Number(j.wage) || 0)))}</b>` : '';
+    const pv = j && sp && sp.paid > 0 ? `${sp.end > 1440 ? '다음 날까지 · ' : ''}<b>${hours(sp.paid)}</b> 근무 · 기본급 약 <b>${money(Math.round((sp.paid / 60) * WorkPay.wageOn(j, x.date)))}</b>` : '';
     return `<div class="mw-sheet">
       <h3>${draft.isNew ? '근무 추가' : '근무 고치기'}</h3>
       ${draft.isNew && allPresets().length ? `<div class="mw-pre-row in-sheet"><span class="mw-pre-l">자주 쓰는 시간 · 누르면 바로 넣어요</span><div class="mw-pre-chips">${allPresets().map((p) => preChip(p, 'pre-add')).join('')}</div></div>` : ''}
@@ -407,11 +407,11 @@ const MWork = (() => {
       <input id="mwjName" class="m-input" placeholder="이름 (예: 카페, 편의점)" value="${esc(j.name)}" autocomplete="off" enterkeyhint="done">
       <div class="m-swatches mw-colors">${PRESET_COLORS.map((c) => `<button class="m-sw ${c === j.color ? 'on' : ''}" style="--c:${c}" data-mw="job-color" data-c="${c}"></button>`).join('')}</div>
       <label class="m-dp-row">${icon('clock')}<span>시급 (원)</span><span class="flex1"></span><input type="number" id="mwjWage" inputmode="numeric" min="0" step="10" value="${j.wage}"></label>
-      <p class="mw-hint">${WorkPay.RATES.year}년 최저시급은 ${money(WorkPay.RATES.minWage)}이에요</p>
+      <p class="mw-hint">${WorkPay.minWageText()}</p>
       <label class="mw-check"><input type="checkbox" id="mwjWeekly" ${j.weekly ? 'checked' : ''}><span>주휴수당 받기<small>한 주에 15시간 이상 일하면 붙어요</small></span></label>
       <label class="mw-check"><input type="checkbox" id="mwjFive" ${j.fivePlus ? 'checked' : ''}><span>5인 이상 사업장<small>밤 10시~아침 6시, 하루 8시간 · 주 40시간이 넘는 시간은 50% 더 받아요</small></span></label>
       <div class="mw-ded"><span>월급에서 떼는 돈</span><div class="m-seg">${[['none', '없음'], ['tax33', '3.3%'], ['ins', '4대보험']].map(([v, l]) => `<button class="${j.deduct === v ? 'on' : ''}" data-mw="job-deduct" data-v="${v}">${l}</button>`).join('')}</div></div>
-      ${j.deduct === 'ins' ? `<div class="mw-ins">${ins('pension', '국민연금 4.75%')}${ins('health', '건강보험 3.595% (+ 장기요양)')}${ins('employ', '고용보험 0.9%')}</div>` : ''}
+      ${j.deduct === 'ins' ? `<div class="mw-ins">${ins('pension', `국민연금 ${WorkPay.pct(WorkPay.rates(todayStr()).pension)}`)}${ins('health', `건강보험 ${WorkPay.pct(WorkPay.rates(todayStr()).health)} (+ 장기요양)`)}${ins('employ', `고용보험 ${WorkPay.pct(WorkPay.rates(todayStr()).employ)}`)}</div>` : ''}
       <button class="m-dp-row mw-when-row" data-mw="payday-open">${icon('calendar')}<span>월급날</span><span class="flex1"></span><span class="mw-when">${j.payDay ? `매달 ${WorkPay.payDayText(j.payDay)}` : '정하지 않음'}</span>${icon(draft.payOpen ? 'chevD' : 'chevR')}</button>
       ${draft.payOpen ? `<div class="mw-paygrid">${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<button class="${j.payDay === n ? 'on' : ''}" data-mw="payday" data-n="${n}">${n}</button>`).join('')}<button class="w2 ${j.payDay === 31 ? 'on' : ''}" data-mw="payday" data-n="31">말일</button><button class="w3 ${j.payDay ? '' : 'on'}" data-mw="payday" data-n="0">정하지 않음</button></div>` : ''}
       ${j.payDay ? `<div class="mw-terms"><span>언제 일한 돈을 받나요?</span>${WorkPay.termOptions(j.payDay).map(([v, l]) => `<button class="mw-time ${j.payTerm === v ? 'on' : ''}" data-mw="payterm" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
@@ -430,7 +430,7 @@ const MWork = (() => {
   }
   function openJob(job, after, payOpen = false) {
     if (!canEdit()) return;
-    const v = WorkPay.normalizeJob(job || { id: uid(), name: '', color: PRESET_COLORS[(jobs().length + 5) % PRESET_COLORS.length], wage: WorkPay.RATES.minWage, weekly: true, fivePlus: false, deduct: 'none' });
+    const v = WorkPay.normalizeJob(job || { id: uid(), name: '', color: PRESET_COLORS[(jobs().length + 5) % PRESET_COLORS.length], wage: WorkPay.rates(todayStr()).minWage, weekly: true, fivePlus: false, deduct: 'none' });
     draft = { kind: 'job', isNew: !job, v, after, payOpen };
     openSheet(jobHTML(), { cls: 'mwsheet', onMount: (el) => { if (!job) setTimeout(() => $('#mwjName', el).focus(), 60); } });
   }
@@ -448,7 +448,8 @@ const MWork = (() => {
     closeSheet({ silent: true });
     draft = null;
     commit();
-    if (wage < WorkPay.RATES.minWage) toast(`최저시급(${money(WorkPay.RATES.minWage)})보다 낮아요. 그대로 저장했어요`, { timeout: 5000 });
+    const min = WorkPay.rates(todayStr()).minWage;
+    if (WorkPay.wageOn(v, todayStr()) < min) toast(`최저시급(${money(min)})보다 낮아요. 그대로 저장했어요`, { timeout: 5000 });
     if (after) setTimeout(after, 300);
   }
 
@@ -577,7 +578,7 @@ const MWork = (() => {
     const pv = $('#mwPreview');
     const j = jobById(v.jobId);
     const sp = WorkPay.span(v);
-    if (pv) pv.innerHTML = j && sp && sp.paid > 0 ? `${sp.end > 1440 ? '다음 날까지 · ' : ''}<b>${hours(sp.paid)}</b> 근무 · 기본급 약 <b>${money(Math.round((sp.paid / 60) * (Number(j.wage) || 0)))}</b>` : '';
+    if (pv) pv.innerHTML = j && sp && sp.paid > 0 ? `${sp.end > 1440 ? '다음 날까지 · ' : ''}<b>${hours(sp.paid)}</b> 근무 · 기본급 약 <b>${money(Math.round((sp.paid / 60) * WorkPay.wageOn(j, v.date)))}</b>` : '';
   });
   document.addEventListener('change', (e) => {
     if (e.target.id !== 'mwJob' || !draft || !draft.isNew) return;
