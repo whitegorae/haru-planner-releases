@@ -2606,6 +2606,7 @@ async function widgetInbox() {
   const day = /^day:(\d{4}-\d{2}-\d{2})$/.exec(a); // 달력 위젯에서 날짜를 눌렀어요
   const mon = /^month:(\d{4}-\d{2})$/.exec(a); // 달력 위젯 제목(그 달)
   const note = /^note:(.+)$/.exec(a); // 포스트잇 위젯
+  const wx = /^weather:(\d{4}-\d{2}-\d{2})$/.exec(a); // 우산 알림 (APK 1.14.0~)
   if (a) {
     if (note) while (topSheet()) closeSheet(); // 열려 있던 시트(다른 포스트잇 등)는 저장하고 닫아요
     state.tab = note || a === 'notes' ? 'notes' : a === 'calendar' || a === 'caladd' || day || mon ? 'calendar' : 'today';
@@ -2616,6 +2617,7 @@ async function widgetInbox() {
   }
   if (a === 'add' || a === 'caladd') openTaskSheet('add', { date: todayStr() });
   else if (a.startsWith('open:') && taskById(a.slice(5))) openTaskSheet('edit', { id: a.slice(5) });
+  else if (wx) MWeather.open(wx[1]);
   else if (note) MNotes.open(note[1]); // 지워진 포스트잇이면 목록만 보여요
   widgetLast = '';
   syncWidget();

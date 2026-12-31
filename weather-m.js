@@ -3,14 +3,27 @@
 /* =========================================================================
  * 우산 · 날씨 알림 (폰 웹 앱)
  *  - 보내는 건 서버(weather-push)가 해요 → 앱이 꺼져 있어도 와요. 여기서는 켜고 끄기 · 지역 · 자세히 보기만.
+ *  - 안드로이드 앱(APK 1.14.0~)은 앱이 스스로 8시에 깨어나 서버에 물어보고 알림을 띄워요 (WeatherAlarm.java)
  *  - 아이폰은 iOS 16.4 부터, 홈 화면에 추가한 앱에서만 알림을 받을 수 있어요 (사파리 · 크롬 탭에서는 안 돼요).
  *  - 알림에는 우산과 날씨만 짧게 나오고, 누르면 openDetail 이 시간별 날씨와 일정을 보여줘요.
  * ========================================================================= */
 const MWeather = (() => {
   const IOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const st = { loaded: false, loading: false, notReady: false, key: '', prefs: null, on: false, busy: '', error: '' };
+  const st = { loaded: false, loading: false, notReady: false, key: '', prefs: null, on: false, busy: '', error: '', deny: false, restricted: false };
   const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+  // 안드로이드 앱(APK)의 알림 기능. 웹이거나 예전 앱이면 null
+  function native() {
+    const C = window.Capacitor;
+    if (!C || !ANDROID_APP) return null;
+    if (!((C.isPluginAvailable && C.isPluginAvailable('HaruWeather')) || (Array.isArray(C.PluginHeaders) && C.PluginHeaders.some((h) => h.name === 'HaruWeather')))) return null;
+    return (method, opts = {}) => {
+      const p = C.Plugins && C.Plugins.HaruWeather;
+      return p && typeof p[method] === 'function' ? p[method](opts) : C.nativePromise('HaruWeather', method, opts);
+    };
+  }
+  const serverUrl = () => `${Cloud.config().url.replace(/\/$/, '')}/functions/v1/weather-push`;
 
   async function call(action, extra = {}) {
     if (DEMO) return demoCall(action, extra);
@@ -43,8 +56,17 @@ const MWeather = (() => {
       take(await call('status'));
       st.notReady = false;
       st.error = '';
-      const sub = DEMO ? st.on : await currentSub();
-      st.on = !!sub && (DEMO || Notification.permission === 'granted');
+      const n = native();
+      if (n) {
+        const s = await n('state');
+        if (st.busy) { st.loading = false; return; } // 그 사이에 켜기 · 끄기를 눌렀으면 그쪽이 정해요
+        st.on = !!(s.on && s.allowed);
+        st.deny = !!(s.on && !s.allowed); // 켠 다음에 폰 설정에서 막았어요
+        st.restricted = !!s.restricted;
+      } else {
+        const sub = DEMO ? st.on : await currentSub();
+        st.on = !!sub && (DEMO || Notification.permission === 'granted');
+      }
     } catch (e) { st.notReady = !!e.notReady; st.error = e.notReady ? '' : e.message; }
     st.loaded = true;
     st.loading = false;
@@ -62,7 +84,21 @@ const MWeather = (() => {
   }
 
   // 켜기: 허용 묻기(누른 바로 그때 물어야 아이폰이 보여줘요) → 이 기기 등록 → 지역
+  function turnOnNative(n) {
+    const asked = n('ask');
+    return busy('켜는 중…', async () => {
+      const s = await asked;
+      st.deny = !s.allowed;
+      if (!s.allowed) return;
+      take(await call('device', { id: s.id }));
+      st.restricted = !!(await n('set', { on: true, url: serverUrl() })).restricted;
+      st.on = true;
+      if (!st.prefs || !st.prefs.zone_name) await findZone();
+    });
+  }
   function turnOn() {
+    const n = native();
+    if (n) return turnOnNative(n);
     const asked = DEMO ? Promise.resolve('granted') : Notification.requestPermission();
     return busy('켜는 중…', async () => {
       if (await asked !== 'granted') throw new Error(IOS ? '아이폰 설정 → 알림 → HaruPlanner 에서 알림을 허용해 주세요' : '브라우저의 사이트 설정에서 알림을 허용해 주세요');
@@ -83,6 +119,14 @@ const MWeather = (() => {
   async function turnOff() {
     st.on = false;
     if (DEMO) return;
+    const n = native();
+    if (n) {
+      const s = await n('state');
+      if (!s.on) return;
+      await call('unsubscribe', { id: s.id }).catch(() => {});
+      await n('set', { on: false });
+      return;
+    }
     const sub = await currentSub();
     if (!sub) return;
     await call('unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); // 못 지워도 아래에서 끊으면 서버가 다음에 정리해요
@@ -91,7 +135,7 @@ const MWeather = (() => {
 
   const position = () => new Promise((ok, no) => {
     if (!navigator.geolocation) { no(new Error('이 기기에서는 위치를 알 수 없어요')); return; }
-    navigator.geolocation.getCurrentPosition(ok, (e) => no(new Error(e.code === 1 ? '위치를 허용해야 동네를 찾을 수 있어요 (아이폰 설정 → 개인정보 보호 및 보안 → 위치 서비스)' : '위치를 찾지 못했어요. 잠시 뒤 다시 해 주세요')), { timeout: 15000, maximumAge: 10 * 60 * 1000 });
+    navigator.geolocation.getCurrentPosition(ok, (e) => no(new Error(e.code === 1 ? '위치를 허용해야 동네를 찾을 수 있어요' + (IOS ? ' (아이폰 설정 → 개인정보 보호 및 보안 → 위치 서비스)' : ANDROID_APP ? ' (폰 설정 → 앱 → HaruPlanner → 권한 → 위치)' : '') : '위치를 찾지 못했어요. 잠시 뒤 다시 해 주세요')), { timeout: 15000, maximumAge: 10 * 60 * 1000 });
   });
   async function findZone() {
     const c = DEMO ? { latitude: 0, longitude: 0 } : (await position()).coords;
@@ -100,13 +144,14 @@ const MWeather = (() => {
 
   // ---------- 설정 카드 ----------
   function card() {
-    if (ANDROID_APP) return ''; // 안드로이드 앱(APK) 화면은 웹 알림을 받을 수 없어요
     const p = st.prefs || {};
     let b;
-    if (!DEMO && IOS && !standalone()) {
+    if (ANDROID_APP && !native()) { // 1.14.0 전의 앱
+      b = `<p class="m-muted">새 앱(1.14.0)부터 우산 알림을 받을 수 있어요.</p>${apkInfo && apkNewer() ? `<button class="m-btn primary" data-a="apk-update">앱 업데이트하기</button>` : ''}`;
+    } else if (!DEMO && IOS && !standalone()) {
       b = `<p class="m-muted">아이폰은 <b>홈 화면에 추가한 앱</b>에서만 알림을 받을 수 있어요.</p>
         <ol class="m-wx-steps"><li>공유 버튼 ${icon('share', 'mini')} 누르기 <span>(크롬은 주소창 오른쪽)</span></li><li><b>홈 화면에 추가</b> 누르기</li><li>홈 화면의 HaruPlanner 를 열고 이 화면으로 오기</li></ol>`;
-    } else if (!DEMO && !supported()) {
+    } else if (!DEMO && !native() && !supported()) {
       b = `<p class="m-muted">${IOS ? '아이폰을 iOS 16.4 이상으로 업데이트하면 알림을 받을 수 있어요.' : '이 브라우저는 알림을 받을 수 없어요.'}</p>`;
     } else {
       if (!st.loaded && !st.loading) setTimeout(load, 0);
@@ -115,12 +160,14 @@ const MWeather = (() => {
       else if (!st.on) {
         b = `<p class="m-muted">우산을 챙겨야 하는지 기상청 예보로 알려드려요. 앱이 꺼져 있어도 와요.</p>
           <button class="m-btn primary" data-a="wx-on" ${st.busy ? 'disabled' : ''}>${icon('bell')}${st.busy || '우산 알림 켜기'}</button>`;
+        if (st.deny) b += '<p class="m-err">폰 설정에서 HaruPlanner 알림이 꺼져 있어요.</p><button class="m-btn" data-a="wx-settings">알림 설정 열기</button>';
       } else {
         const sw = (k, label) => `<div class="m-set"><span>${label}</span><div class="m-seg"><button class="${p[k] !== false ? 'on' : ''}" data-a="wx-pref" data-k="${k}" data-v="1">켜기</button><button class="${p[k] === false ? 'on' : ''}" data-a="wx-pref" data-k="${k}" data-v="0">끄기</button></div></div>`;
         b = `${sw('morning', '매일 아침 8시')}${sw('evening', '일정 전날 저녁 8시')}
           <div class="m-set"><span class="m-wx-zone">${p.zone_name ? esc(p.zone_name) : '지역이 아직 없어요'}</span><button class="m-btn m-btn-sm ${p.zone_name ? '' : 'primary'}" data-a="wx-zone" ${st.busy ? 'disabled' : ''}>내 위치로 맞추기</button></div>
           <div class="m-row2"><button class="m-btn" data-a="wx-detail" ${p.zone_name ? '' : 'disabled'}>날씨 보기</button><button class="m-btn" data-a="wx-test" ${p.zone_name && !st.busy ? '' : 'disabled'}>시험 알림</button><button class="m-btn" data-a="wx-off" ${st.busy ? 'disabled' : ''}>모두 끄기</button></div>
           ${st.busy ? `<p class="m-muted">${esc(st.busy)}</p>` : ''}`;
+        if (st.restricted) b += '<p class="m-err">폰이 이 앱의 배터리 사용을 제한하고 있어서 알림이 오지 않을 수 있어요. 배터리에서 "제한 없음"을 골라 주세요.</p><button class="m-btn" data-a="wx-battery">앱 설정 열기</button>';
       }
       if (st.error) b += `<p class="m-err">${esc(st.error)}</p>`;
     }
@@ -195,13 +242,18 @@ const MWeather = (() => {
   // 로그인하고 일정을 받은 다음: 알림으로 열었으면 자세히 보여주고, 켜 둔 기기는 주소를 새로 알려요 (폰이 가끔 바꿔요)
   async function start() {
     openTapped();
+    const n = native();
+    if (n) {
+      try { const s = await n('state'); if (s.on) { take(await call('device', { id: s.id })); await n('set', { on: true, url: serverUrl() }); } } catch (_) { /* 다음에 다시 */ }
+      return;
+    }
     if (DEMO || !supported() || Notification.permission !== 'granted') return;
     try { const sub = await currentSub(); if (sub) take(await call('subscribe', { sub: sub.toJSON() })); } catch (_) { /* 다음에 다시 */ }
   }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'weather') openTapped(); }); // 앱이 켜져 있을 때 알림을 눌렀어요
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(openTapped, 300); });
   }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(openTapped, 300); if (native() && st.loaded && !st.busy) load(); } }); // 폰 설정에서 허용하고 돌아왔을 때도 다시 봐요
 
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-a^="wx-"]');
@@ -211,7 +263,9 @@ const MWeather = (() => {
       case 'wx-off': busy('끄는 중…', turnOff); break;
       case 'wx-zone': busy('위치를 찾는 중…', async () => { await findZone(); toast(`${st.prefs.zone_name} 날씨로 알려드릴게요`); }); break;
       case 'wx-pref': busy('저장하는 중…', async () => take(await call('prefs', { [el.dataset.k]: el.dataset.v === '1' }))); break;
-      case 'wx-test': busy('보내는 중…', async () => { const r = await call('test'); if (!r.sent) throw new Error('알림을 보내지 못했어요. 끄기를 누르고 다시 켜 주세요'); toast('시험 알림을 보냈어요'); }); break;
+      case 'wx-settings': native()('settings'); break;
+      case 'wx-battery': native()('settings', { battery: true }); break;
+      case 'wx-test': busy('보내는 중…', async () => { const n = native(); if (n) { await n('test'); toast('시험 알림을 보냈어요'); return; } const r = await call('test'); if (!r.sent) throw new Error('알림을 보내지 못했어요. 끄기를 누르고 다시 켜 주세요'); toast('시험 알림을 보냈어요'); }); break;
       case 'wx-detail': openDetail(todayStr()); break;
       case 'wx-retry': fetchDetail(); break;
       default: break;
