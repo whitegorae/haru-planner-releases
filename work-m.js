@@ -75,11 +75,13 @@ const MWork = (() => {
   function view() {
     const [y, m] = month.split('-').map(Number);
     const ws = Number(S().weekStart) || 0;
-    const res = WorkPay.month(jobs(), state.data.shifts, month, { weekStart: ws });
+    const res = WorkPay.month(jobs(), state.data.shifts, month, { weekStart: ws, byPay: true }); // 이 달 월급날에 받는 돈
     const t = res.total;
     const payOn = WorkPay.payDate(res);
-    const got = WorkPay.received(jobs(), state.data.shifts, month, { weekStart: ws });
-    const range = (r) => `${WorkPay.mdText(r.from)} ~ ${WorkPay.mdText(r.to)}`;
+    const got = WorkPay.upcoming(jobs(), state.data.shifts, month, { weekStart: ws });
+    const range = WorkPay.rangeText;
+    const act = res.jobs.filter((r) => r.paidMin > 0 || r.gross > 0);
+    const when = payOn ? WorkPay.rangeOf(act.length ? act : res.jobs) : ''; // 언제 일한 돈인지
     const noDay = jobs().find((j) => !WorkPay.normalizeJob(j).payDay);
     const first = `${month}-01`;
     const start = addDays(first, -((parseYmd(first).getDay() - ws + 7) % 7));
@@ -115,7 +117,8 @@ const MWork = (() => {
         ${ded.map(([k, v]) => line(WorkPay.DED_LABEL[k], `- ${money(v)}`, 'minus')).join('')}
         ${line('실수령 예상', money(r.net), 'net')}</div>`;
     }).join('');
-    const gotHTML = got.filter((p) => p.net > 0 && !res.jobs.some((r) => r.pay === p.date)).map((p) => `<div class="mw-got"><span>${WorkPay.mdText(p.date)} 월급<small>${esc([...new Set(p.jobs.filter((r) => r.net > 0).map(range))].join(' · '))} 근무</small></span><b>${money(p.net)}</b></div>`).join('');
+    // 보고 있는 달에 일한 돈 (다음 달 월급날에 받아요)
+    const gotHTML = got.map((p) => `<div class="mw-got"><span>다음 월급 · ${WorkPay.mdText(p.date)}<small>${esc([...new Set(p.jobs.filter((r) => r.net > 0).map(range))].join(' · '))} 근무</small></span><b>${money(p.net)}</b></div>`).join('');
     const selPay = paydays.get(sel);
     const selList = shiftsOn(sel);
     const sd = parseYmd(sel);
@@ -123,7 +126,7 @@ const MWork = (() => {
       <div class="m-card m-pad mw-sum">
         <div class="mw-sum-h">${payOn ? `${WorkPay.mdText(payOn)}에 받는 월급 (예상 실수령)` : '예상 실수령'}</div>
         <div class="mw-sum-big">${money(t.net)}</div>
-        <div class="mw-sum-sub">${t.paidMin ? `근무 ${t.days}일 · ${hours(t.paidMin)} · 세전 ${money(t.gross)}` : jobs().length ? '날짜를 고르고 + 를 눌러 근무를 넣어 보세요' : '먼저 아래에서 근무지를 추가해 주세요'}</div>
+        <div class="mw-sum-sub">${t.paidMin ? `${when ? `${when} · ` : ''}근무 ${t.days}일 · ${hours(t.paidMin)} · 세전 ${money(t.gross)}` : when ? `${when}에 넣은 근무가 없어요` : jobs().length ? '날짜를 고르고 + 를 눌러 근무를 넣어 보세요' : '먼저 아래에서 근무지를 추가해 주세요'}</div>
         ${gotHTML}
         ${noDay ? `<button class="mw-more mw-payset" data-mw="payday-set" data-id="${esc(noDay.id)}">${icon('calendar')}월급날 정하기</button>` : ''}
         ${active.length ? `<button class="mw-more" data-mw="detail">${detailOpen ? '접기' : '자세히 보기'}${icon('chevD', detailOpen ? 'flip' : '')}</button>${detailOpen ? detail : ''}` : ''}

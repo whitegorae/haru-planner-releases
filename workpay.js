@@ -105,13 +105,14 @@ const WorkPay = (() => {
   }
 
   // ym = 'YYYY-MM', weekStart = 0(일) | 1(월)
-  function month(jobsIn, shiftsIn, ym, { weekStart = 1 } = {}) {
+  // byPay: 월급날을 정한 근무지는 ym 달의 월급날에 "받는" 돈으로 (예: 1월 5일에 받는 12월 근무). 안 정했으면 ym 달에 일한 돈
+  function month(jobsIn, shiftsIn, ym, { weekStart = 1, byPay = false } = {}) {
     const wkStart = (n) => n - ((weekday(n) - weekStart + 7) % 7);
     const jobs = (jobsIn || []).map(normalizeJob);
     const out = [];
     const workDays = new Set();
     for (const job of jobs) {
-      const pd = period(job, ym);
+      const pd = period(job, byPay && job.payDay && job.payTerm !== 'this' ? moveYm(ym, -1) : ym);
       const first = dayNum(pd.from);
       const last = dayNum(pd.to);
       // 이 기간에 걸친 주들: 첫 주 시작 ~ 마지막 주 끝
@@ -174,17 +175,23 @@ const WorkPay = (() => {
   function received(jobsIn, shiftsIn, ym, opts) {
     const byDate = new Map();
     const list = (jobsIn || []).filter((j) => normalizeJob(j).payDay);
-    for (const key of list.length ? [moveYm(ym, -1), ym] : []) {
-      for (const r of month(list, shiftsIn, key, opts).jobs) {
-        if (!r.pay || r.pay.slice(0, 7) !== ym) continue;
-        if (!byDate.has(r.pay)) byDate.set(r.pay, { date: r.pay, net: 0, jobs: [] });
-        const d = byDate.get(r.pay);
-        d.net += r.net;
-        d.jobs.push(r);
-      }
+    for (const r of list.length ? month(list, shiftsIn, ym, { ...opts, byPay: true }).jobs : []) {
+      if (!byDate.has(r.pay)) byDate.set(r.pay, { date: r.pay, net: 0, jobs: [] });
+      const d = byDate.get(r.pay);
+      d.net += r.net;
+      d.jobs.push(r);
     }
     return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   }
+  // ym 달에 (시작해서) 일한 돈 중 다음 달에 받을 것: received() 와 같은 모양
+  function upcoming(jobsIn, shiftsIn, ym, opts) {
+    return received(jobsIn, shiftsIn, moveYm(ym, 1), opts)
+      .map((p) => { const js = p.jobs.filter((r) => r.from.slice(0, 7) === ym); return { date: p.date, jobs: js, net: js.reduce((a, r) => a + r.net, 0) }; })
+      .filter((p) => p.net > 0);
+  }
+  const rangeText = (r) => `${mdText(r.from)} ~ ${mdText(r.to)}`;
+  // 근무지마다 기간이 같으면 "12월 1일 ~ 12월 31일", 다르면 빈 글자
+  function rangeOf(list) { const s = new Set(list.map(rangeText)); return s.size === 1 ? [...s][0] : ''; }
   // 모두 같은 날 받으면 그 날짜, 근무지마다 다르거나 안 정했으면 null
   function payDate(res) {
     const act = res.jobs.filter((r) => r.gross > 0);
@@ -204,7 +211,7 @@ const WorkPay = (() => {
   const hoursText = (min) => { const h = Math.floor(min / 60); const mm = min % 60; return mm ? `${h}시간 ${mm}분` : `${h}시간`; };
   const moneyText = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 
-  return { RATES, DED_LABEL, toMin, span, normalizeJob, period, month, received, payDate, mdText, payDayText, termOptions, deductions, hoursText, moneyText };
+  return { RATES, DED_LABEL, toMin, span, normalizeJob, period, month, received, upcoming, rangeText, rangeOf, payDate, mdText, payDayText, termOptions, deductions, hoursText, moneyText };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = WorkPay;
