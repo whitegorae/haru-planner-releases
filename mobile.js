@@ -2537,7 +2537,8 @@ function widgetCal(t, hex) {
   return {
     ws: S().weekStart === 1 ? 1 : 0,
     op: widgetOp() / 100,
-    mx: S().missedMark !== false ? 1 : 0, // 놓친 일정을 X 로 (잠금화면 달력)
+    mx: S().missedMark !== false ? 1 : 0, // 놓친 일정을 X 로 (잠금화면 달력 · 홈 화면 위젯은 APK 1.13.0~)
+    mc: S().missedCheck !== false ? 1 : 0, // X 를 눌러 완료로 바꿀 수 있는지
     ph: widgetPhotoMap(t),
     hol,
     t: picked.map((x) => [x.id, x.title, x.dueDate, taskEnd(x), x.done ? 1 : 0, hex(taskColor(x)), x.dueTime || '']),
