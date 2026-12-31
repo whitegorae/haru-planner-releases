@@ -52,6 +52,7 @@ const ICONS = {
   week: '<path d="M4 6.5h16M4 12h16M4 17.5h9"/><circle cx="18.5" cy="17.5" r="1.6"/>',
   all: '<rect x="4" y="4" width="7" height="7" rx="2.5"/><rect x="13" y="4" width="7" height="7" rx="2.5"/><rect x="4" y="13" width="7" height="7" rx="2.5"/><rect x="13" y="13" width="7" height="7" rx="2.5"/>',
   done: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.3l2.4 2.4 4.6-4.9"/>',
+  missed: '<circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/>',
   note: '<rect x="5" y="3.5" width="14" height="17" rx="3.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.5 1.5M17 17l1.5 1.5M5.5 18.5L7 17M17 7l1.5-1.5"/>',
   sunrise: '<path d="M6 18a6 6 0 0 1 12 0M3 18h18M12 3.5v5M9.5 6l2.5-2.5L14.5 6M4.3 11.3l1.5 1.2M19.7 11.3l-1.5 1.2M7 21h10"/>',
@@ -91,7 +92,7 @@ function makeTask(p = {}) {
 }
 function baseSettings() {
   return {
-    theme: 'system', accent: DEFAULT_ACCENT, weekStart: 0, sound: true, showHolidays: true, calScroll: 'free', doneDim: 60,
+    theme: 'system', accent: DEFAULT_ACCENT, weekStart: 0, sound: true, showHolidays: true, calScroll: 'free', doneDim: 60, missedMark: true, missedCheck: true,
     widgetOpacity: 0.6, ddayWidgetId: null, ddayColorMode: 'accent', ddayColor: '#ff8fab', ddayColorV: 1, timerMode: 'countdown', countdownMin: 25,
   };
 }
@@ -136,7 +137,10 @@ function isOverdue(t) {
   if (end < today) return true;
   return end === today && t.dueTime && end === t.dueDate && (t.endTime || t.dueTime) < nowHm();
 }
-const tasksOn = (d) => sortTasks(state.data.tasks.filter((t) => t.dueDate && t.dueDate <= d && taskEnd(t) >= d));
+const isX = (t) => missedX(t, S()); // 놓쳐서 X 로 보여줄 일정
+const checkCls = (t) => (t.done ? 'on' : isX(t) ? 'on missed' : '');
+const checkIcon = (t) => icon(isX(t) ? 'x' : 'check');
+const tasksOn = (d) => sortTasks(state.data.tasks.filter((t) => t.dueDate && t.dueDate <= d && taskEnd(t) >= d)).sort((a, b) => isX(b) - isX(a)); // 놓친 일정이 그날 맨 위로
 const holidayOf = (d) => (S().showHolidays ? holidaysOf(Number(d.slice(0, 4))).get(d) || null : null);
 const ddColor = (x) => ddayColor(x, S());
 function fixEndTime(t) {
@@ -273,6 +277,7 @@ const seriesOf = (t) => (t && t.seriesId ? state.data.tasks.filter((x) => x.seri
 function toggleDone(id) {
   const t = taskById(id);
   if (!t || !canEdit()) return;
+  if (missedLocked(t, S())) { toast(MISSED_LOCK_MSG); widgetLast = ''; syncWidget(); return; } // 홈 화면 위젯에서 눌렀으면 원래대로 되돌려요
   if (navigator.vibrate) navigator.vibrate(12);
   if (!t.done && t.repeat !== 'none' && t.dueDate) {
     let next;
@@ -402,8 +407,8 @@ function taskRow(t, { hideDate = false } = {}) {
   const due = t.dueDate && !(hideDate && !t.dueTime && taskEnd(t) === t.dueDate) ? (hideDate && taskEnd(t) === t.dueDate ? (t.endTime ? `${timeLabel(t.dueTime)}–${timeLabel(t.endTime)}` : timeLabel(t.dueTime)) : dueLabel(t)) : '';
   const chk = memoChecks(t); // 메모 체크박스 개수
   const subs = chk.total ? `${chk.done}/${chk.total}` : '';
-  return `<div class="m-task ${t.done ? 'done' : ''}" style="--c:${esc(taskColor(t))}" data-a="open-task" data-id="${t.id}">
-    <button class="m-check p${t.priority} ${t.done ? 'on' : ''}" data-a="toggle" data-id="${t.id}" aria-label="완료">${icon('check')}</button>
+  return `<div class="m-task ${t.done ? 'done' : isX(t) ? 'missed' : ''}" style="--c:${esc(taskColor(t))}" data-a="open-task" data-id="${t.id}">
+    <button class="m-check p${t.priority} ${checkCls(t)}" data-a="toggle" data-id="${t.id}" aria-label="${isX(t) ? '놓친 일정 완료' : '완료'}">${checkIcon(t)}</button>
     <div class="m-task-body">
       <div class="m-task-title">${esc(t.title) || '제목 없음'}</div>
       <div class="m-task-meta">
@@ -535,7 +540,7 @@ function viewCalendar() {
     cells += `<button class="m-cell${out ? ' out' : ''}${d === t ? ' today' : ''}${d === state.calSel ? ' sel' : ''}${photosOn(d).length ? ' has-ph' : ''}${wd === 0 || hol ? ' sun' : wd === 6 ? ' sat' : ''}" data-a="cal-day" data-d="${d}" data-n="${items.length}">
       <span class="m-cell-n">${parseYmd(d).getDate()}</span>
       ${dd ? `<i class="m-cell-dd" style="background:${esc(ddColor(dd))}"></i>` : ''}${cellPhoto(d)}
-      <span class="m-cell-bars">${shown.map((x) => `<span class="m-bar ${x.done ? 'done' : ''}" style="--c:${esc(taskColor(x))}">${esc(x.title)}</span>`).join('')}${items.length > shown.length ? `<span class="m-more">+${items.length - shown.length}</span>` : ''}</span>
+      <span class="m-cell-bars">${shown.map((x) => `<span class="m-bar ${x.done ? 'done' : isX(x) ? 'missed' : ''}" style="--c:${esc(taskColor(x))}">${isX(x) ? icon('x') : ''}${esc(x.title)}</span>`).join('')}${items.length > shown.length ? `<span class="m-more">+${items.length - shown.length}</span>` : ''}</span>
     </button>`;
     if (i === 34 && addDays(start, 35).slice(0, 7) !== state.calMonth) break; // 5주면 5줄만
   }
@@ -565,6 +570,7 @@ function listViewInfo(k) {
   if (k === 'next7') return { title: '다음 7일', tasks: sortTasks(all.filter((x) => !x.done && x.dueDate && x.dueDate <= addDays(t, 6) && taskEnd(x) >= t)), group: 'date' };
   if (k === 'all') return { title: '모든 할 일', tasks: sortTasks(all.filter((x) => !x.done)) };
   if (k === 'done') return { title: '완료됨', tasks: all.filter((x) => x.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)) };
+  if (k === 'missed') return { title: '놓친 일정', tasks: sortTasks(all.filter((x) => taskMissed(x))).sort((a, b) => (taskEnd(a) < taskEnd(b) ? 1 : taskEnd(a) > taskEnd(b) ? -1 : 0)).slice(0, 500), none: '놓친 일정이 없어요' };
   if (k.startsWith('list:')) {
     const l = listById(k.slice(5));
     return { title: esc(l.name), color: l.color, tasks: sortTasks(all.filter((x) => x.listId === l.id && !x.done)), doneTasks: sortTasks(all.filter((x) => x.listId === l.id && x.done)) };
@@ -583,7 +589,7 @@ function viewLists() {
       body = [...groups.entries()].sort().map(([d, xs]) => section(`n7:${d}`, dateLabel(d), xs, { hideDate: true })).join('');
     } else body = info.tasks.map((x) => taskRow(x)).join('');
     return `${head(info.title, '', back)}
-      ${body || empty('done', '할 일이 없어요')}
+      ${body || empty('done', info.none || '할 일이 없어요')}
       ${info.doneTasks ? section(`done:${state.listView}`, '완료', info.doneTasks, { collapsed: true }) : ''}
       <div class="m-bottom-space"></div>`;
   }
@@ -601,7 +607,7 @@ function viewLists() {
     <div class="m-card">
       ${state.data.lists.filter((l) => l.id !== 'inbox').map((l) => row(`list:${l.id}`, '', esc(l.name), cnt((x) => x.listId === l.id), l.color)).join('') || '<p class="m-day-empty">목록이 없어요</p>'}
     </div>
-    <div class="m-card">${row('done', 'done', '완료됨', 0)}</div>
+    <div class="m-card">${row('done', 'done', '완료됨', 0)}${row('missed', 'missed', '놓친 일정', 0)}</div>
     <div class="m-bottom-space"></div>`;
 }
 
@@ -644,6 +650,8 @@ function viewSettings() {
       ${s.ddayColorMode === 'custom' ? `<div class="m-set col"><span>디데이 기본 색</span><div class="m-swatches">${PRESET_COLORS.map((c) => `<button class="m-sw ${String(s.ddayColor).toLowerCase() === c ? 'on' : ''}" style="--c:${c}" data-a="set" data-k="ddayColor" data-v="${c}"></button>`).join('')}</div></div>` : ''}
       <div class="m-set"><span>한 주의 시작</span>${seg('weekStart', [[0, '일요일'], [1, '월요일']])}</div>
       <div class="m-set"><span>공휴일 표시</span>${seg('showHolidays', [[true, '켜기'], [false, '끄기']])}</div>
+      <div class="m-set"><span>놓친 일정 X 표시</span>${seg('missedMark', [[true, '켜기'], [false, '끄기']])}</div>
+      ${s.missedMark !== false ? `<div class="m-set"><span>X를 눌러 완료로 바꾸기</span>${seg('missedCheck', [[true, '켜기'], [false, '끄기']])}</div>` : ''}
     </div>
     ${ANDROID_APP && HaruWidget ? widgetSetHTML() : ''}
     ${isAndroid && !ANDROID_APP ? `<div class="m-card m-pad m-install">
@@ -727,7 +735,7 @@ function taskSheetHTML() {
   const list = listById(d.listId);
   return `<div class="m-ts">
     <div class="m-ts-top">
-      ${t ? `<button class="m-check p${d.priority} ${t.done ? 'on' : ''}" data-a="ts-done">${icon('check')}</button>` : ''}
+      ${t ? `<button class="m-check p${d.priority} ${checkCls(t)}" data-a="ts-done">${checkIcon(t)}</button>` : ''}
       <button class="m-chip date ${d.date ? '' : 'empty'}" data-a="ts-date">${icon('calendar')}<span>${esc(draftLabel(d))}</span>${d.repeat && d.repeat !== 'none' ? icon('repeat', 'mini') : ''}${d.remind != null ? icon('bell', 'mini') : ''}</button>
       <span class="flex1"></span>
       <button class="m-icbtn m-flag p${d.priority}" data-a="ts-prio" aria-label="우선순위">${icon('flag')}</button>
@@ -1202,7 +1210,7 @@ document.addEventListener('click', (e) => {
       const k = el.dataset.k;
       let v = el.dataset.v;
       if (k === 'weekStart') v = Number(v);
-      if (k === 'showHolidays') v = v === 'true';
+      if (k === 'showHolidays' || k === 'missedMark' || k === 'missedCheck') v = v === 'true';
       S()[k] = v;
       applyTheme();
       commit();
@@ -1555,6 +1563,9 @@ document.addEventListener('visibilitychange', () => {
   if (Cloud.isActive()) Cloud.resync();
   if (state.data) render(); // 날짜가 바뀌었을 수도 있어요
 });
+// 켜 둔 채로 자정이 지나면 다시 그려요 (어제 못 한 일정이 X 로 바뀌어요)
+let drawnDay = todayStr();
+setInterval(() => { if (todayStr() !== drawnDay && state.data && !document.hidden) { drawnDay = todayStr(); render(); } }, 30000);
 window.addEventListener('online', () => { if (state.offline) startCloud(); });
 // 아이폰: 키보드를 닫은 뒤 화면이 위로 밀린 채 남으면 아래 탭 밑에 빈 띠가 생겨요 → 제자리로
 if (/iP(hone|od|ad)/.test(navigator.userAgent)) {
@@ -2526,6 +2537,7 @@ function widgetCal(t, hex) {
   return {
     ws: S().weekStart === 1 ? 1 : 0,
     op: widgetOp() / 100,
+    mx: S().missedMark !== false ? 1 : 0, // 놓친 일정을 X 로 (잠금화면 달력)
     ph: widgetPhotoMap(t),
     hol,
     t: picked.map((x) => [x.id, x.title, x.dueDate, taskEnd(x), x.done ? 1 : 0, hex(taskColor(x)), x.dueTime || '']),

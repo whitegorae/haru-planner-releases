@@ -184,6 +184,15 @@ const weekDaysText = (days) => { const s = new Set((days || []).map(Number)); re
 // 묶음 이름 (지우기 단추에 써요)
 const seriesName = (t) => ({ weekly: '매주 반복', phone: '폰 캘린더 반복', google: '구글 캘린더 반복' }[t && t.seriesKind] || '매년 반복');
 const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// ---------- 놓친 일정 ----------
+// 마지막 날이 지나도록 완료하지 못한 할 일. 따로 저장하지 않고 날짜로 알아내요 → 완료하면 저절로 빠져요.
+const taskMissed = (t, today = todayStr()) => !!t && !t.done && !!t.dueDate && (t.endDate && t.endDate > t.dueDate ? t.endDate : t.dueDate) < today;
+// 달력 · 목록에서 X 로 보여줄지 (설정 missedMark, 기본 켜짐)
+const missedX = (t, settings) => !(settings && settings.missedMark === false) && taskMissed(t);
+// X 를 눌러도 완료로 바꾸지 않게 해 뒀는지 (설정 missedCheck, 기본은 바꿀 수 있음)
+const missedLocked = (t, settings) => !!(settings && settings.missedCheck === false) && missedX(t, settings);
+const MISSED_LOCK_MSG = '놓친 일정은 완료로 바꾸지 않게 해 뒀어요. 설정에서 바꿀 수 있어요';
+
 // 디데이: 앞으로 남은 날은 D-n, 지난 날은 한국식 기념일 계산 (시작한 날 = 1일, 카카오톡과 같아요)
 //   예) 2026-01-01 시작 → 1월 1일 "1일", 1월 2일 "2일", 100일째 = 4월 10일
 // style: 지난 날을 세는 방법 — 'plus' = D+n (지난 날 수, 다음 날 D+1) | 그 밖 = n일 (시작한 날 = 1일)

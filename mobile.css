@@ -190,6 +190,10 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
   background: color-mix(in srgb, var(--c) 28%, var(--panel)); color: var(--text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: clip;
 }
 .m-bar.done { opacity: var(--done-op); text-decoration: line-through; }
+/* 놓친 일정: 캘린더에서는 완료한 것과 똑같이 흐리게 */
+.m-bar.missed { opacity: var(--done-op); }
+.m-bar.missed .ic { width: 1em; height: 1em; margin-right: 1px; vertical-align: -.14em; stroke-width: 3.6; }
+.m-day .m-task.missed { opacity: var(--done-op); filter: saturate(var(--done-sat)); }
 .m-more { font-size: calc(10 * var(--u)); color: var(--text-3); line-height: 1; }
 .m-day { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
 .m-day-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 4px 2px; }

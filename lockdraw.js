@@ -31,7 +31,7 @@ const LockDraw = (() => {
   const weekday = (n) => mod(n + 4, 7);
 
   /** 한 주(ws ~ ws+6)의 할 일 막대와 줄 번호 (CalLayout.week 와 같은 순서) */
-  function week(ws, tasks) {
+  function week(ws, tasks, miss = () => false) {
     const we = ws + 6;
     const out = [];
     for (const t of tasks) {
@@ -39,7 +39,9 @@ const LockDraw = (() => {
       out.push({ t, s: Math.max(0, t.start - ws), e: Math.min(6, t.end - ws), contL: t.start < ws, contR: t.end > we, lane: 0 });
     }
     out.sort((a, b) => {
-      let c = (b.e - b.s) - (a.e - a.s);
+      let c = miss(b.t) - miss(a.t); // 놓친 일정이 그날 맨 윗줄
+      if (c) return c;
+      c = (b.e - b.s) - (a.e - a.s);
       if (c) return c;
       c = a.s - b.s;
       if (c) return c;
@@ -195,6 +197,7 @@ const LockDraw = (() => {
     const bk = Math.min(1, barH / (14 * f));
 
     const tasks = data.tasks;
+    const miss = (t) => !!data.mx && !t.done && t.end < todayN;
     for (let r = 0; r < rows; r++) {
       const y0 = gy + r * rh;
       const ws0 = start + r * 7;
@@ -202,7 +205,7 @@ const LockDraw = (() => {
       x.beginPath();
       x.rect(gx, y0, gw, rh);
       x.clip();
-      const bars = week(ws0, tasks);
+      const bars = week(ws0, tasks, miss);
       const hidden = [0, 0, 0, 0, 0, 0, 0];
       for (const b of bars) if (b.lane >= maxLanes) for (let c = b.s; c <= b.e; c++) hidden[c]++;
 
@@ -284,7 +287,8 @@ const LockDraw = (() => {
       for (const b of bars) {
         if (b.lane >= maxLanes) continue;
         const outBar = ws0 + b.e < first || ws0 + b.s > last;
-        const op = outBar ? 0.45 : b.t.done ? 0.62 : 1;
+        const mx = miss(b.t);
+        const op = outBar ? 0.45 : b.t.done || mx ? 0.62 : 1;
         const l = gx + b.s * cw + (b.contL ? 0 : 2 * f);
         const rr = gx + (b.e + 1) * cw - (b.contR ? 0 : 2 * f);
         const t = y0 + top + b.lane * laneH;
@@ -301,7 +305,7 @@ const LockDraw = (() => {
         const by = t + (barH - bs) / 2;
         x.lineCap = 'round';
         x.lineJoin = 'round';
-        if (b.t.done) {
+        if (b.t.done || mx) {
           x.fillStyle = darkInk ? rgba(mix(b.t.color, '#000000', 0.7), 0.9 * op) : rgba('#ffffff', 0.9 * op);
           x.beginPath();
           x.roundRect(bx, by, bs, bs, 2.2 * f);
@@ -309,9 +313,16 @@ const LockDraw = (() => {
           x.strokeStyle = darkInk ? '#ffffff' : mix(b.t.color, '#000000', 0.7);
           x.lineWidth = 1.6 * f;
           x.beginPath();
-          x.moveTo(bx + bs * 0.24, by + bs * 0.52);
-          x.lineTo(bx + bs * 0.43, by + bs * 0.70);
-          x.lineTo(bx + bs * 0.77, by + bs * 0.32);
+          if (mx) {
+            x.moveTo(bx + bs * 0.28, by + bs * 0.28);
+            x.lineTo(bx + bs * 0.72, by + bs * 0.72);
+            x.moveTo(bx + bs * 0.72, by + bs * 0.28);
+            x.lineTo(bx + bs * 0.28, by + bs * 0.72);
+          } else {
+            x.moveTo(bx + bs * 0.24, by + bs * 0.52);
+            x.lineTo(bx + bs * 0.43, by + bs * 0.70);
+            x.lineTo(bx + bs * 0.77, by + bs * 0.32);
+          }
           x.stroke();
         } else {
           x.strokeStyle = rgba(txt, 0.75 * op);
@@ -357,7 +368,7 @@ const LockDraw = (() => {
     const layer = document.createElement('canvas');
     layer.width = a.w;
     layer.height = a.h;
-    const data = { ws: cal.ws, hol: cal.hol || {}, ph: cal.ph || {}, tasks: a.tasks || (a.tasks = tasksOf(cal)) };
+    const data = { mx: cal.mx, ws: cal.ws, hol: cal.hol || {}, ph: cal.ph || {}, tasks: a.tasks || (a.tasks = tasksOf(cal)) };
     paintCal(layer.getContext('2d'), data, { ...cfg, heart: okHex(cfg.heart, '#ffb3c6') }, box, a.dens, darkInk, dayOf(day), a.photos || {});
     x.globalAlpha = Math.max(0.2, Math.min(1, Number(cfg.op) || 0.9));
     x.drawImage(layer, 0, 0);
