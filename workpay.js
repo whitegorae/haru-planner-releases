@@ -2,12 +2,15 @@
 
 /* =========================================================================
  * 근무 캘린더 · 예상 월급 계산 (PC · 맥 · 폰이 같이 써요, 화면 코드는 없어요)
- *  - 근무지(jobs): { id, name, color, wage, weekly, fivePlus, deduct: 'none'|'tax33'|'ins', ins: { pension, health, employ } }
+ *  - 근무지(jobs): { id, name, color, wage, weekly, fivePlus, deduct: 'none'|'tax33'|'ins', ins: { pension, health, employ },
+ *                     payDay: 0(안 정함) | 1~30 | 31(말일), payTerm: 'prev' | 'cut' | 'this' }
  *  - 근무(shifts): { id, jobId, date 'YYYY-MM-DD', start 'HH:MM', end 'HH:MM', breakMin, memo }
  * 2026년 기준 (바뀌면 RATES 만 고치면 돼요)
  *  - 최저시급 10,320원
  *  - 주휴수당: 한 주(7일)에 15시간 이상 일하면 (주 근무시간 ÷ 40) × 8시간 × 시급 (40시간 넘으면 8시간)
  *    → 그 주가 끝나는 날이 있는 달에 넣어요
+ *  - 월급날(payDay)을 정하면 그날 받을 돈을 계산해요. 어떤 날들 일한 돈인지는 payTerm:
+ *    prev = 지난달 1일~말일 · cut = 지난달 월급날~이번 달 월급날 전날 · this = 이번 달 1일~말일
  *  - 5인 이상 사업장: 밤 10시~아침 6시는 50% 더 (야간), 하루 8시간 · 주 40시간 넘는 시간도 50% 더 (연장)
  *  - 3.3%: 소득세 3% + 지방소득세 (소득세의 10%)
  *  - 4대보험 근로자 부담: 국민연금 4.75% · 건강보험 3.595% · 장기요양 = 건강보험료의 13.14% · 고용보험 0.9%
@@ -55,7 +58,23 @@ const WorkPay = (() => {
       fivePlus: !!j.fivePlus,
       deduct: ['none', 'tax33', 'ins'].includes(j.deduct) ? j.deduct : 'none',
       ins: { pension: ins.pension !== false, health: ins.health !== false, employ: ins.employ !== false },
+      payDay: Math.min(31, Math.max(0, Math.round(Number(j.payDay) || 0))),
+      payTerm: ['prev', 'cut', 'this'].includes(j.payTerm) ? j.payTerm : 'prev',
     };
+  }
+
+  // ---------- 월급날 ----------
+  const moveYm = (ym, n) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+  // 그 달의 d일 (없는 날이면 말일: 31일 → 2월 28일)
+  const dayIn = (ym, d) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(Math.min(d, new Date(Date.UTC(y, m, 0)).getUTCDate())).padStart(2, '0')}`; };
+  // ym 달에 (시작해서) 일한 돈: 어느 날부터 어느 날까지인지 · 언제 받는지
+  function period(job, ym) {
+    const whole = { from: `${ym}-01`, to: dayIn(ym, 31) };
+    if (!job.payDay) return { ...whole, pay: null };
+    if (job.payTerm === 'this') return { ...whole, pay: dayIn(ym, job.payDay) };
+    const pay = dayIn(moveYm(ym, 1), job.payDay);
+    if (job.payTerm === 'cut') return { from: dayIn(ym, job.payDay), to: numDay(dayNum(pay) - 1), pay };
+    return { ...whole, pay };
   }
 
   // 한 번의 근무: 몇 분 일했는지 (쉬는 시간 뺀 것), 그중 밤 10시~아침 6시가 몇 분인지
@@ -87,19 +106,20 @@ const WorkPay = (() => {
 
   // ym = 'YYYY-MM', weekStart = 0(일) | 1(월)
   function month(jobsIn, shiftsIn, ym, { weekStart = 1 } = {}) {
-    const first = dayNum(`${ym}-01`);
-    const [y, m] = ym.split('-').map(Number);
-    const last = dayNum(numDay(Math.floor(Date.UTC(y, m, 0) / 86400000)));
-    // 이 달에 걸친 주들: 첫 주 시작 ~ 마지막 주 끝
     const wkStart = (n) => n - ((weekday(n) - weekStart + 7) % 7);
-    const from = wkStart(first);
-    const to = wkStart(last) + 6;
     const jobs = (jobsIn || []).map(normalizeJob);
     const out = [];
+    const workDays = new Set();
     for (const job of jobs) {
+      const pd = period(job, ym);
+      const first = dayNum(pd.from);
+      const last = dayNum(pd.to);
+      // 이 기간에 걸친 주들: 첫 주 시작 ~ 마지막 주 끝
+      const from = wkStart(first);
+      const to = wkStart(last) + 6;
       const mine = (shiftsIn || []).filter((x) => x.jobId === job.id && x.date && dayNum(x.date) >= from && dayNum(x.date) <= to)
         .map((x) => ({ sh: x, n: dayNum(x.date), sp: span(x) })).filter((x) => x.sp);
-      const r = { job, days: 0, shifts: 0, paidMin: 0, nightMin: 0, otMin: 0, base: 0, weekly: 0, night: 0, overtime: 0, weeks: [] };
+      const r = { job, from: pd.from, to: pd.to, pay: pd.pay, days: 0, shifts: 0, paidMin: 0, nightMin: 0, otMin: 0, base: 0, weekly: 0, night: 0, overtime: 0, weeks: [] };
       const inMonth = (n) => n >= first && n <= last;
       // 하루 단위: 기본급 · 야간 · 하루 8시간 넘는 연장
       const byDay = new Map();
@@ -114,6 +134,7 @@ const WorkPay = (() => {
         dayOt.set(n, ot);
         if (!inMonth(n)) continue;
         r.days += 1;
+        workDays.add(n);
         r.shifts += list.length;
         r.paidMin += paid;
         const night = list.reduce((a, x) => a + x.sp.night, 0);
@@ -146,14 +167,44 @@ const WorkPay = (() => {
       out.push(r);
     }
     const sum = (k) => out.reduce((a, r) => a + r[k], 0);
-    return { ym, jobs: out, total: { paidMin: sum('paidMin'), gross: sum('gross'), dedTotal: sum('dedTotal'), net: sum('net'), days: new Set((shiftsIn || []).filter((x) => x.date && x.date.slice(0, 7) === ym && jobs.some((j) => j.id === x.jobId)).map((x) => x.date)).size } };
+    return { ym, jobs: out, total: { paidMin: sum('paidMin'), gross: sum('gross'), dedTotal: sum('dedTotal'), net: sum('net'), days: workDays.size } };
   }
+
+  // ym 달의 월급날에 받는 돈: [{ date, net, jobs: [month() 의 근무지 결과] }] (월급날을 정한 근무지만)
+  function received(jobsIn, shiftsIn, ym, opts) {
+    const byDate = new Map();
+    const list = (jobsIn || []).filter((j) => normalizeJob(j).payDay);
+    for (const key of list.length ? [moveYm(ym, -1), ym] : []) {
+      for (const r of month(list, shiftsIn, key, opts).jobs) {
+        if (!r.pay || r.pay.slice(0, 7) !== ym) continue;
+        if (!byDate.has(r.pay)) byDate.set(r.pay, { date: r.pay, net: 0, jobs: [] });
+        const d = byDate.get(r.pay);
+        d.net += r.net;
+        d.jobs.push(r);
+      }
+    }
+    return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+  // 모두 같은 날 받으면 그 날짜, 근무지마다 다르거나 안 정했으면 null
+  function payDate(res) {
+    const act = res.jobs.filter((r) => r.gross > 0);
+    const s = new Set((act.length ? act : res.jobs).map((r) => r.pay));
+    return s.size === 1 ? [...s][0] : null;
+  }
+  const mdText = (d) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일`;
+  const payDayText = (n) => (n >= 31 ? '말일' : `${n}일`);
+  // 고를 수 있는 "언제 일한 돈인지" (1일 · 말일이면 가운데 것은 다른 것과 같거나 헷갈려서 빼요)
+  const termOptions = (n) => [
+    ['prev', '지난달 1일 ~ 말일'],
+    ...(n > 1 && n < 31 ? [['cut', `지난달 ${n}일 ~ 이번 달 ${n - 1}일`]] : []),
+    ['this', '이번 달 1일 ~ 말일'],
+  ];
 
   const DED_LABEL = { incomeTax: '소득세 (3%)', localTax: '지방소득세 (0.3%)', pension: '국민연금 (4.75%)', health: '건강보험 (3.595%)', care: '장기요양보험', employ: '고용보험 (0.9%)' };
   const hoursText = (min) => { const h = Math.floor(min / 60); const mm = min % 60; return mm ? `${h}시간 ${mm}분` : `${h}시간`; };
   const moneyText = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 
-  return { RATES, DED_LABEL, toMin, span, normalizeJob, month, deductions, hoursText, moneyText };
+  return { RATES, DED_LABEL, toMin, span, normalizeJob, period, month, received, payDate, mdText, payDayText, termOptions, deductions, hoursText, moneyText };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = WorkPay;

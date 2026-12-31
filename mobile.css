@@ -207,7 +207,7 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 .mw-sum-h { font-family: var(--font-sub); font-size: 14px; color: var(--text-2); }
 .mw-sum-big { font-size: calc(32 * var(--u)); color: var(--accent); margin: 2px 0 2px; }
 .mw-sum-sub { font-family: var(--font-sub); font-size: 13.5px; color: var(--text-3); line-height: 1.5; }
-.mw-more { display: inline-flex; align-items: center; gap: 2px; margin-top: 8px; font-size: 14px; color: var(--accent); }
+.mw-more { display: inline-flex; align-items: center; vertical-align: middle; gap: 2px; margin-top: 8px; font-size: 14px; color: var(--accent); }
 .mw-more .ic { width: 16px; height: 16px; transition: transform .2s; }
 .mw-more .ic.flip { transform: rotate(180deg); }
 .mw-job-sum { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
@@ -288,6 +288,23 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 .mw-pre-item b { font-weight: normal; font-size: 15px; }
 .mw-pre-item span { flex: 1; font-family: var(--font-sub); font-size: 13px; color: var(--text-3); }
 .mw-ins .mw-check { font-size: 15px; }
+/* 이 달 근무 모두 지우기 · 월급날 */
+.mw-clear { display: flex; align-items: center; gap: 4px; margin: 6px 0 10px; padding: 8px 6px; font-size: 14px; color: var(--text-2); }
+.mw-clear .ic { width: 16px; height: 16px; }
+.mw-bar.mw-payday { background: var(--accent); color: #fff; }
+.mw-payset { margin-right: 14px; gap: 4px; }
+.mw-got { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 9px 12px; border-radius: 14px; background: var(--hover); font-size: 15px; }
+.mw-got.day { margin: 0 0 8px; background: var(--accent-soft); }
+.mw-got span { display: flex; flex-direction: column; min-width: 0; }
+.mw-got small { font-family: var(--font-sub); font-size: 12.5px; color: var(--text-3); }
+.mw-got b { font-weight: normal; color: var(--accent); white-space: nowrap; }
+.mw-paygrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin: 2px 0 8px; padding: 6px; border-radius: 14px; background: var(--hover); }
+.mw-paygrid button { height: 40px; border-radius: 10px; font-size: 16px; color: var(--text); white-space: nowrap; }
+.mw-paygrid .w2 { grid-column: span 2; }
+.mw-paygrid .w3 { grid-column: span 3; }
+.mw-paygrid button.on { background: var(--accent); color: #fff; }
+.mw-terms { margin: 4px 0 8px; padding: 4px; border-radius: 14px; background: var(--hover); }
+.mw-terms > span { display: block; padding: 6px 10px 4px; font-family: var(--font-sub); font-size: 13.5px; color: var(--text-2); }
 
 /* ===================== 목록 ===================== */
 .m-card { background: var(--panel); border-radius: 20px; box-shadow: var(--shadow-soft); overflow: hidden; margin-bottom: 14px; }
