@@ -486,6 +486,7 @@ function viewToday() {
   const hol = holidayOf(t);
   return `${head('오늘', `${d.getMonth() + 1}월 ${d.getDate()}일 ${WEEKDAYS[d.getDay()]}요일${hol ? ` · ${esc(hol)}` : ''}`)}
     ${apkBanner()}
+    <div id="mWxBar">${MWeather.bar()}</div>
     ${nd ? `<button class="m-dday-strip" data-a="tab" data-k="dday" style="--c:${esc(ddColor(nd.x))}"><b>${nd.label}</b><span>${esc(nd.x.title)}</span>${icon('chevR')}</button>` : ''}
     ${photoStrip(t, '오늘의 사진')}
     ${section('over', '지난 일정', over)}

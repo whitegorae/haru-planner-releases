@@ -38,7 +38,12 @@ const MWeather = (() => {
     throw e;
   }
   const take = (r) => { if (r && 'key' in r) { st.key = r.key || ''; st.prefs = r.prefs || null; } };
-  const refresh = () => { const el = document.getElementById('mWeather'); if (el) el.outerHTML = card(); };
+  const refresh = () => {
+    const el = document.getElementById('mWeather');
+    if (el) el.outerHTML = card();
+    const b = document.getElementById('mWxBar');
+    if (b) b.innerHTML = bar();
+  };
 
   const within = (p, ms) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new Error('앱을 완전히 닫았다가 다시 열어 주세요')), ms); })]);
   const registration = () => within(navigator.serviceWorker.ready, 8000);
@@ -150,7 +155,7 @@ const MWeather = (() => {
       b = `<p class="m-muted">새 앱(1.14.0)부터 우산 알림을 받을 수 있어요.</p>${apkInfo && apkNewer() ? `<button class="m-btn primary" data-a="apk-update">앱 업데이트하기</button>` : ''}`;
     } else if (!DEMO && IOS && !standalone()) {
       b = `<p class="m-muted">아이폰은 <b>홈 화면에 추가한 앱</b>에서만 알림을 받을 수 있어요.</p>
-        <ol class="m-wx-steps"><li>공유 버튼 ${icon('share', 'mini')} 누르기 <span>(크롬은 주소창 오른쪽)</span></li><li><b>홈 화면에 추가</b> 누르기</li><li>홈 화면의 HaruPlanner 를 열고 이 화면으로 오기</li></ol>`;
+        <ol class="m-wx-steps"><li>공유 버튼 ${icon('share', 'mini')} 누르기 <span>(안 보이면 ⋯ 안에, 크롬은 주소창 오른쪽)</span></li><li><b>홈 화면에 추가</b> 누르기 <span>("웹 앱으로 열기"가 보이면 켠 채로)</span></li><li>홈 화면의 HaruPlanner 를 열고 로그인하기</li><li>오늘 화면 맨 위의 <b>켜기</b> 누르고 알림 · 위치 허용하기</li></ol>`;
     } else if (!DEMO && !native() && !supported()) {
       b = `<p class="m-muted">${IOS ? '아이폰을 iOS 16.4 이상으로 업데이트하면 알림을 받을 수 있어요.' : '이 브라우저는 알림을 받을 수 없어요.'}</p>`;
     } else {
@@ -172,6 +177,25 @@ const MWeather = (() => {
       if (st.error) b += `<p class="m-err">${esc(st.error)}</p>`;
     }
     return `<div id="mWeather" class="m-card m-pad m-cal m-wx"><b class="m-clog-h">우산 · 날씨 알림</b>${b}</div>`;
+  }
+
+  // ---------- 오늘 화면 맨 위 안내 (아이폰) ----------
+  // 켜는 곳이 설정 안에만 있어서 홈 화면 앱이 필요한 것도, 켜야 하는 것도 모르고 지나갔어요
+  const HINT = 'haru-wx-hint-closed';
+  const hintClosed = () => { try { return localStorage.getItem(HINT) === '1'; } catch (_) { return false; } };
+  const closeHint = () => { try { localStorage.setItem(HINT, '1'); } catch (_) { /* 무시 */ } };
+  function bar() {
+    if (DEMO || !IOS) return '';
+    const row = (title, sub, act, label, x = true) => `<div class="m-apk"><span><b>${title}</b><small>${sub}</small></span><button class="m-apk-get" data-a="${act}" ${st.busy ? 'disabled' : ''}>${label}</button>${x ? `<button class="m-apk-x" data-a="wx-bar-close" aria-label="닫기">${icon('x')}</button>` : ''}</div>`;
+    if (!standalone()) return hintClosed() ? '' : row('우산 알림을 받을 수 있어요', '아이폰은 홈 화면에 앱으로 추가해야 알림이 와요', 'wx-bar-go', '방법 보기');
+    if (!supported() || !st.loaded || st.notReady) return '';
+    if (st.on) return st.prefs && !st.prefs.zone_name ? row('우산 알림에 지역이 필요해요', '지역을 정해야 알림이 와요', 'wx-bar-go', '정하기', false) : '';
+    return hintClosed() ? '' : row('우산 알림이 꺼져 있어요', '켜면 매일 아침 8시에 우산이 필요한지 알려드려요', 'wx-bar-on', '켜기');
+  }
+  function goCard() {
+    state.tab = 'settings';
+    render();
+    setTimeout(() => { const c = document.getElementById('mWeather'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 100);
   }
 
   // ---------- 자세히 (알림을 눌렀을 때) ----------
@@ -247,8 +271,9 @@ const MWeather = (() => {
       try { const s = await n('state'); if (s.on) { take(await call('device', { id: s.id })); await n('set', { on: true, url: serverUrl() }); } } catch (_) { /* 다음에 다시 */ }
       return;
     }
-    if (DEMO || !supported() || Notification.permission !== 'granted') return;
-    try { const sub = await currentSub(); if (sub) take(await call('subscribe', { sub: sub.toJSON() })); } catch (_) { /* 다음에 다시 */ }
+    if (DEMO || !supported()) return;
+    if (Notification.permission === 'granted') try { const sub = await currentSub(); if (sub) take(await call('subscribe', { sub: sub.toJSON() })); } catch (_) { /* 다음에 다시 */ }
+    if (IOS && standalone() && !st.busy) load(); // 꺼져 있으면 오늘 화면에 알려줘요
   }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'weather') openTapped(); }); // 앱이 켜져 있을 때 알림을 눌렀어요
@@ -260,7 +285,10 @@ const MWeather = (() => {
     if (!el) return;
     switch (el.dataset.a) {
       case 'wx-on': turnOn(); break;
-      case 'wx-off': busy('끄는 중…', turnOff); break;
+      case 'wx-off': closeHint(); busy('끄는 중…', turnOff); break; // 일부러 껐으면 오늘 화면에서 다시 묻지 않아요
+      case 'wx-bar-on': turnOn(); goCard(); break; // 허용 창은 누른 바로 그때 물어야 떠요
+      case 'wx-bar-go': goCard(); break;
+      case 'wx-bar-close': closeHint(); refresh(); break;
       case 'wx-zone': busy('위치를 찾는 중…', async () => { await findZone(); toast(`${st.prefs.zone_name} 날씨로 알려드릴게요`); }); break;
       case 'wx-pref': busy('저장하는 중…', async () => take(await call('prefs', { [el.dataset.k]: el.dataset.v === '1' }))); break;
       case 'wx-settings': native()('settings'); break;
@@ -285,5 +313,5 @@ const MWeather = (() => {
     return { key: 'demo', prefs: st.prefs };
   }
 
-  return { card, start, off: turnOff, open: openDetail };
+  return { card, bar, start, off: turnOff, open: openDetail };
 })();
