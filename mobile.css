@@ -625,6 +625,28 @@ html.ios-app .m-app { position: relative; inset: auto; height: 100%; }
 .m-err { color: #e5556b; font-size: 13.5px; margin: 6px 0 0; }
 .m-row2 { display: flex; gap: 8px; }
 .m-row2 .m-btn { flex: 1; }
+/* 우산 · 날씨 알림 (설정 카드 · 알림을 누르면 나오는 자세한 날씨) */
+.m-wx .m-row2 .m-btn { padding: 0 8px; }
+.m-wx-zone { min-width: 0; word-break: keep-all; }
+.m-wx-steps { margin: 8px 0 0; padding-left: 22px; font-size: 15px; line-height: 1.9; word-break: keep-all; }
+.m-wx-steps b { font-weight: normal; color: var(--accent); }
+.m-wx-steps span { color: var(--text-3); font-size: 13.5px; }
+.m-wx-steps .ic { width: 16px; height: 16px; vertical-align: -2px; }
+.m-wx-d h3 { margin: 2px 0 4px; font-size: 24px; font-weight: normal; }
+.m-wx-d p { margin: 0; word-break: keep-all; }
+.m-wx-day { font-size: 14px; color: var(--text-2); }
+.m-wx-sum { font-size: 16px; color: var(--text-2); }
+.m-wx-sum b { font-weight: normal; color: var(--accent); }
+.m-wx-hours { display: flex; gap: 6px; overflow-x: auto; margin: 14px -4px 4px; padding: 0 4px 8px; -webkit-overflow-scrolling: touch; }
+.m-wx-hours > div { flex: 0 0 62px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-radius: 16px; background: var(--hover); }
+.m-wx-hours > .wet { background: color-mix(in srgb, var(--p1) 22%, var(--panel)); }
+.m-wx-hours span { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.m-wx-hours i { font-style: normal; font-size: 22px; line-height: 1.2; }
+.m-wx-hours b { font-weight: normal; font-size: 16px; }
+.m-wx-hours em { font-style: normal; font-size: 12.5px; color: var(--text-2); }
+.m-wx-d .m-wx-h { margin: 12px 0 6px; font-size: 15px; color: var(--text-2); }
+.m-wx-d .m-btn { margin-top: 12px; }
+.m-wx-d .m-foot { margin-top: 14px; }
 /* 백업 카드 */
 .m-bk .m-row2, .m-bk > .m-btn { margin-top: 8px; }
 .m-bk .m-set { margin-top: 8px; }

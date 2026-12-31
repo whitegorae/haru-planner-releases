@@ -661,6 +661,7 @@ function viewSettings() {
       <p class="m-muted">처음 설치할 때 "출처를 알 수 없는 앱" 허용을 물어보면 허용해 주세요.</p>
     </div>` : ''}
     ${ANDROID_APP ? `<p class="m-foot">안드로이드 앱 ${esc(ANDROID_APP.slice(1).join('.'))}${apkInfo && apkNewer() ? ` · <button class="m-link" data-a="apk-update">새 버전 ${esc(apkInfo.version)} 설치</button>` : ''}</p>` : ''}
+    ${MWeather.card()}
     ${calCardsHTML()}
     ${backupCardHTML()}
     ${changelogCardHTML()}
@@ -674,7 +675,7 @@ function viewSettings() {
     <div class="m-card m-pad">
       ${DEMO ? '<button class="m-btn primary" data-a="go-login">로그인하러 가기</button>' : `<button class="m-btn" data-a="resync">${icon('repeat')}지금 다시 맞추기</button><button class="m-btn" data-a="hard-reload">최신 버전으로 다시 불러오기</button><button class="m-btn danger" data-a="logout">로그아웃</button>`}
     </div>
-    <p class="m-foot">알림은 데스크톱 앱에서 울려요. 모바일 웹 앱은 꺼져 있을 때 알림을 보낼 수 없어요.</p>
+    <p class="m-foot">할 일 알림은 데스크톱 앱에서 울려요. 폰에서는 우산 · 날씨 알림을 받을 수 있어요.</p>
     <div class="m-bottom-space"></div>`;
 }
 
@@ -1220,7 +1221,8 @@ document.addEventListener('click', (e) => {
     case 'logout':
       askConfirm('로그아웃할까요?\n이 폰에 저장된 일정 사본도 지워져요.', { okText: '로그아웃', danger: true }).then((ok) => {
         if (!ok) return;
-        Cloud.signOut().then(() => { try { localStorage.removeItem(CACHE_KEY); } catch (_) { /* 무시 */ } state.data = null; widgetSignedOut(); loginScreen(); });
+        // 이 폰으로 오던 우산 알림도 꺼요 (인터넷이 느려도 로그아웃은 막지 않아요)
+        Promise.race([MWeather.off().catch(() => {}), new Promise((r) => { setTimeout(r, 3000); })]).then(() => Cloud.signOut()).then(() => { try { localStorage.removeItem(CACHE_KEY); } catch (_) { /* 무시 */ } state.data = null; widgetSignedOut(); loginScreen(); });
       });
       break;
     case 'go-login': location.href = location.pathname; break;
@@ -1549,6 +1551,7 @@ async function startCloud() {
   saveCacheSoon();
   widgetInbox();
   setTimeout(showWhatsNew, 1200);
+  MWeather.start(); // 우산 알림을 눌러서 열었으면 자세한 날씨
   if (typeof DevCal !== 'undefined') DevCal.start();
   if (typeof CalSync !== 'undefined') CalSync.refresh();
   diagReport({ startedAt: new Date().toISOString() });
@@ -2622,7 +2625,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 async function boot() {
   applyTheme();
   setupUpdates();
-  if (DEMO) { state.data = normalize(demoData()); applyTheme(); render(); return; }
+  if (DEMO) { state.data = normalize(demoData()); applyTheme(); render(); MWeather.start(); return; }
   const cfg = Cloud.config();
   if (!cfg) { $('#app').innerHTML = '<div class="m-loading"><p>클라우드 설정(config.js)이 없어요</p></div>'; return; }
   try { Cloud.connect(cfg.url, cfg.key); } catch (err) { $('#app').innerHTML = `<div class="m-loading"><p>${esc(err.message)}</p></div>`; return; }
